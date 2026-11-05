@@ -1,0 +1,7 @@
+# Runtime dependencies. Keep pinned to minor versions so a report can be reproduced.
+openai>=1.40,<2
+python-dotenv>=1.0,<2
+
+# Dev / CI
+pytest>=8.0,<9
+ruff>=0.6,<1
