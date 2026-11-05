@@ -111,6 +111,9 @@ failure-mode evolution. Numbers before prose.
 
 ## Standing rules
 
-- One owner per directory; nothing shared.
-- Daily commits from day 1 — the commit history is graded, and it cannot be reconstructed later.
+- Two people, broad shared ownership — no fine-grained directory split. Only avoid editing the
+  same file simultaneously.
+- **Both** people commit daily from day 1 — the commit history must show significant
+  contributions from every member, and it cannot be reconstructed later.
 - Any number in the report must come from `report.json`, never from memory.
+- CI must be green on `main` before a phase is called done (see `.github/workflows/ci.yml`).

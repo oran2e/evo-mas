@@ -1,7 +1,7 @@
 # Project Handbook — Evolutionary Multi-Agent Collaboration System
 
 > **Status:** living document · v0.1 · last updated 2026-11-05
-> **Owner:** Zhang Zicheng (solo; team TBD)
+> **Team:** 2 people (Zhang Zicheng + teammate TBC) · broad shared ownership, no strict split
 > **Repository:** https://github.com/oran2e/evo-mas
 > **Course:** NLP final project · presentation week 13
 >
@@ -224,8 +224,9 @@ Eight phases, top to bottom, **each with a gate**. Do not start phase N+1 until 
 | P7 | **Test Set freeze** | features frozen; every change has before/after `report.json` |
 | P8 | report + defence | numbers before prose |
 
-Standing rules: **one owner per directory** · **daily commits from day 1** · **any number in the
-report must come from `report.json`, never from memory**.
+Standing rules: **both people work across the whole codebase, no fine-grained split** (only avoid
+editing the same file at the same time) · **daily commits from both people, from day 1** ·
+**any number in the report must come from `report.json`, never from memory**.
 
 > Why P1 comes first: after the Test Set arrives there is no time to build measurement, and
 > without a baseline you cannot tell a prompt improvement from luck.
@@ -234,10 +235,11 @@ report must come from `report.json`, never from memory**.
 
 ## 5. Roadmap
 
-> ⚠️ **Calendar not yet reconciled.** The spec references a week-13 presentation, a Test Set
-> released 3 weeks before the deadline, and a report due after week 13. The working estimate
-> is "about two months". These do not obviously line up. Weeks below are **relative to project
-> start (2026-10-27)**; confirm the real dates before W2 and replace this table. See §9 Q1.
+> **Dates deferred (decision 2026-11-05).** The spec references a week-13 presentation, a Test
+> Set released 3 weeks before the deadline, and a report due after week 13, which does not
+> obviously line up with a "two-month" estimate. We are **not** resolving this now — weeks
+> below stay relative to project start (2026-10-27). Only the **freeze line** matters operationally:
+> once the Test Set lands, features stop. Replace this table when real dates are published.
 
 | week | theme | milestone / evidence | status |
 |---|---|---|---|
@@ -298,16 +300,23 @@ commit; no `misc` or `wip` on `main`.
 - `runs/`, `logs/`, `.workbuddy/` are gitignored; generated artifacts are not deliverables.
 - Only `.md` / `.txt` output from the system. No PDF/DOCX/PPT anywhere in the pipeline.
 
-### 6.5 Solo-author note — DRAFT
+### 6.5 Two-person team — SETTLED
 
-The spec prefers teams of 2–4 and requires commit history proving significant contributions from
-every member. Working solo is not prohibited, but the final documentation must **state it
-plainly** rather than let a reviewer infer a missing team. Recommended wording: "This submission
-was completed by a single author; the commit history, issue trail and decision log document the
-full development process." Keep the door open: runtime (`mas/tools`, `mas/agent.py`) and
-evaluation (`bench/`, `mas/memory`) split cleanly if a second member joins.
+Team size is 2, which is inside the spec's preferred 2–4 range. No instructor confirmation
+needed. Ownership is deliberately **broad**: both people work across runtime, orchestration,
+memory and evaluation rather than splitting into silos. The only coordination rule is to avoid
+concurrent edits to the same file.
 
-> **TODO** — confirm with the instructor that a solo submission is acceptable, in writing, before W2.
+The real grading risk is no longer team size, it is **commit distribution**: the spec requires
+the history to prove that *every* member made significant contributions throughout the term.
+Two people sharing everything only satisfies this if **both commit continuously from week 1**.
+A history where one person has 90% of commits will read as one author plus a passenger.
+
+Final documentation wording: "This submission was completed by a two-person team with shared
+ownership across all modules; the commit history and decision log document the development
+process."
+
+> **TODO** — add the second member's name and GitHub handle to the header and to §7 once known.
 
 ### 6.6 Risk register
 
@@ -318,8 +327,25 @@ evaluation (`bench/`, `mas/memory`) split cleanly if a second member joins.
 | 3 | right tool, wrong arguments (silent corruption) | ≤3 flat params, validate in handler | P2 |
 | 4 | memory makes things worse | ablation gate; do not ship if Δ ≤ 0 | P4 |
 | 5 | Test Set unlike our 12 tasks | deliberately heterogeneous task set | P6 |
-| 6 | solo-author / commit-history penalty | daily commits + written note + instructor confirmation | W2 |
-| 7 | deadline misread | §9 Q1 | **immediate** |
+| 6 | lopsided commit history between the two members | both commit daily from W1; check `git shortlog -sn` monthly | W2 |
+| 7 | deadline misread / roadmap on relative weeks | §9 Q1 — deferred until real dates are known | W2 |
+
+### 6.7 CI gate — SETTLED
+
+`.github/workflows/ci.yml` runs on every push and PR to `main`: secret/hygiene gate →
+`robustness_check.py` → lint (once code exists) → pytest (once tests exist) → benchmark smoke
+(once `bench/runner.py` exists) → artifact upload. The `deliver` job packages the docs bundle,
+`commit-history.txt` and `contributors.txt` on every `main` push.
+
+Checks that would fail on an empty repo are staged: they skip with a notice instead of failing,
+and activate automatically as files land. Run locally before pushing:
+
+```bash
+python scripts/robustness_check.py     # from the Test Set freeze onward: --strict
+gh run list --limit 5
+```
+
+A phase is not "done" until CI is green. Full findings: [`robustness.md`](robustness.md).
 
 ---
 
@@ -336,8 +362,10 @@ evaluation (`bench/`, `mas/memory`) split cleanly if a second member joins.
 | 7 | Metric evidence (`runs/*/report.json`) | gitignored, referenced by report | **TODO** |
 
 Commit-history screenshots: capture `git log --oneline --graph --all` with dates at W3, W6 and
-submission. Keep raw PNGs in `docs/commits/`. A history with four commits from one day followed
-by a bulk dump is the exact pattern the spec warns about.
+submission, plus `git shortlog -sn` to show both authors. Keep raw PNGs in `docs/commits/`
+(create that folder later, when the first screenshot is taken). A history with four commits from
+one day followed by a bulk dump — or one author holding 90% of commits — is the exact pattern
+the spec warns about.
 
 ---
 
@@ -403,21 +431,22 @@ say so — a measured negative result is stronger than a claimed positive one.
 
 ## 9. Open questions & next actions
 
-| # | question | why it matters | owner | due | status |
-|---|---|---|---|---|---|
-| Q1 | What are the **actual** deadline, Test Set release date and week-13 date? | §5 roadmap currently uses relative weeks; the freeze line depends on it | Zicheng | **immediate** | open |
-| Q2 | Is a solo submission acceptable? | commit-history requirement is written for teams | Zicheng | W2 | open |
-| Q3 | Teammates: any second member? | halves runtime/eval load; changes commit evidence | Zicheng | spec: "end of next week" | open |
-| Q4 | Is `evo-mas` the final repo name? | README, report and slides all cite it | Zicheng | W1 | open (renames are cheap now) |
-| Q5 | Keep `slide-outline.md` in the repo? | it is assignment analysis, not system documentation | Zicheng | W1 | open |
-| Q6 | τ_high / τ_low initial values? | controls how often HITL degrades | — | P5 | open |
+| # | question | status (2026-11-05) |
+|---|---|---|
+| Q1 | Actual deadline / Test Set release / week-13 date | **deferred** — relative weeks are fine; only the freeze line matters operationally |
+| Q2 | Is a solo submission acceptable? | **closed** — not applicable, team = 2 |
+| Q3 | Any second member? | **closed** — yes, 2 people, broad shared ownership |
+| Q4 | Final repo name? | **closed** — keep `evo-mas`, do not rename |
+| Q5 | Keep `slide-outline.md`? | **closed** — leave untracked, do not add new scaffolding files for now |
+| Q6 | τ_high / τ_low initial values? | open — P5 |
+| Q7 | Second member's name and GitHub handle | open — needed for §7 commit-history evidence |
 
 **Next three actions, in order**
 
-1. Answer Q1 and replace the §5 week table with real dates.
+1. Land CI/CD + the robustness review (`docs/robustness.md`), confirm the first Actions run is green.
 2. Start Phase 1: `llm.py` (budget accounting + `FakeLLM`) → `bus.py` → `bench/runner.py` with
    one stub task, until `python -m bench.runner` prints `1/1 passed`.
-3. Commit and push the same day; do not batch.
+3. Both people commit and push continuously; do not batch.
 
 ---
 
@@ -444,9 +473,13 @@ never fan out more than ~4 concurrent calls; a 40-call run costs ~60 s of pure m
 | `docs/HANDBOOK.md` | **this file** — hub, proposal, process, deliverables, report skeleton | process |
 | `docs/architecture.md` | contracts, schemas, topology, probe results | **technical** |
 | `docs/plan.md` | phases, gates, research findings | **schedule** |
-| `docs/decisions.md` | chronological decision log | TODO — create in W1 |
+| `docs/decisions.md` | chronological decision log (D0–D14) | history |
+| `docs/robustness.md` | robustness review, findings, CI coverage map | **technical review** |
+| `scripts/robustness_check.py` | machine-enforceable robustness rules | **gate** |
+| `.github/workflows/ci.yml` | verify + deliver jobs | **gate** |
+| `requirements.txt` | pinned runtime + dev dependencies | reproducibility |
 | `docs/report.md` | final performance report | TODO — skeleton in §8 |
-| `docs/commits/` | commit-history screenshots | TODO |
+| `docs/commits/` | commit-history screenshots | create when first captured |
 | `System Blueprint` canvas Sheets 1–3 | runtime topology, execution pipeline, handbook map | visual |
 
 ## Appendix C — Glossary

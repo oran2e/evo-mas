@@ -1,6 +1,6 @@
 # Evolutionary Multi-Agent Collaboration System — Architecture v0
 
-> Status: draft, W1. Owner: solo. Scope locked 2026-10-27.
+> Status: draft, W1. Team: 2 people, broad shared ownership. Scope locked 2026-10-27.
 
 ## 0. Thesis
 
@@ -103,6 +103,11 @@ Task(
 **A task without `done_when` cannot be created.** The decomposer is prompted with this schema
 and rejects its own output if any subtask lacks a predicate.
 
+**Content predicate rule (amended 2026-11-05, robustness review F-04):** for any task that
+declares an `artifact`, at least one predicate must inspect *content* — `file_contains`,
+`tests_pass` or `no_conflict_marker`. `file_exists` alone is never sufficient: an empty or
+garbage file would otherwise pass the decisive metric silently.
+
 ## 5. Delegation protocol (bounded Contract-Net)
 
 ### 5.0 Route first: single agent by default
@@ -148,7 +153,7 @@ the agent loop — failures come back as `ok=False` with a one-line reason the a
 |---|---|
 | `fs.read/write/list/delete` | path must resolve inside the agent's sandbox; delete → trash dir, never unlink |
 | `shell.exec` | timeout, output cap, no network by default, cwd locked to sandbox |
-| `web.search` | 10 s timeout, 3 retries, returns top-k snippets only (never raw HTML) |
+| `web.search` | 10 s timeout, 2 retries, returns top-k snippets only (never raw HTML) |
 | `git.commit/push` | only the orchestrator holds the token; commit message templated |
 
 Retries: max 2, exponential backoff, and a retry that would exceed the task budget aborts.
@@ -301,4 +306,22 @@ Consequences for the design:
 - `reasoning` field exists but is null; do not rely on hidden CoT — ask for explicit plan fields.
 - Latency is per-call, so **never fan out more than ~4 concurrent calls**; queue the rest and
   keep a global semaphore.
+
+## 15. Robustness amendments — 2026-11-05
+
+Full review and rationale in [`robustness.md`](robustness.md). These are **contract changes**,
+not suggestions; they amend §4–§9 above where they conflict.
+
+| # | amendment | amends |
+|---|---|---|
+| A1 | An artifact-bearing task needs ≥1 **content** predicate, not just `file_exists` | §4 |
+| A2 | Each predicate runs with its own timeout. An exception or invalid regex yields `FAILED` for that task — it never propagates out of the verifier. Cap regex length; prefer substring matching. | §4, §10 |
+| A3 | The benchmark runner contains failures **per task** (isolated `try/except` or subprocess). `report.json` is written even when the batch aborts. | §10 |
+| A4 | A **run-level wall-clock deadline** is enforced in addition to per-task budgets and the four §5 caps. On expiry, kill and write the reason. | §5, §9 |
+| A5 | `HITL_MODE=graded` sets the human-answer budget to **0 s** while still logging every conservative assumption; interactive mode keeps 8 s. | §9 |
+| A6 | The git tool is **disabled in graded runs**, orchestrator-only and behind an explicit allowlist. `web.search` retries = 2, consistent with §6. | §6 |
+| A7 | CI enforces timeouts, `ok=False` error returns, no swallowed exceptions, no absolute paths, no committed secrets — every push, from the first line of code. | §6, §7, §12 |
+
+Machine-enforceable parts live in `scripts/robustness_check.py`; the rest are checked at the
+Phase 2 / Phase 6 / freeze gates. **Re-review when Phase 2 lands.**
 

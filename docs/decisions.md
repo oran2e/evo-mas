@@ -17,6 +17,10 @@
 | 2026-11-05 | D8 | Tool schemas: ≤3 flat required params, validation in handler, errors returned as `ok=False` data | Right-tool-wrong-arguments calls succeed silently and corrupt artifacts; strict-schema compilation breaks on nested conditionals | open-model tool-calling literature | no |
 | 2026-11-05 | D9 | Public GitHub repo `oran2e/evo-mas`, daily commits from day 1, key in `.env` only | Commit history is graded and cannot be reconstructed; key leakage is an integrity risk | assignment spec §Deliverables | no |
 | 2026-11-05 | D10 | `HANDBOOK.md` is a hub that links to `architecture.md` / `plan.md` instead of duplicating them | Two copies of a contract drift apart | — | yes |
+| 2026-11-05 | D11 | Team = 2, broad shared ownership, no fine-grained module split; repo name stays `evo-mas`; no extra scaffolding files for now | User decision — keep momentum over process granularity | — | yes |
+| 2026-11-05 | D12 | Robustness is enforced by CI from day 1 rather than reviewed by hand at the end | The graded metrics fail on unbounded calls, swallowed errors and crashed batches; those are mechanically detectable | `docs/robustness.md` F-01…F-12 | no |
+| 2026-11-05 | D13 | Artifact tasks need a content predicate; verifier failures cannot crash a run; runner isolates per task; global deadline; graded HITL budget = 0 s | Closes the five highest-severity contract holes found in the review | `architecture.md` §15 | no |
+| 2026-11-05 | D14 | CI runs in NORMAL mode now, `--strict` from the Test Set freeze | Strict-from-day-1 would block legitimate scaffolding | `docs/robustness.md` §2 | yes |
 
 ## Open decisions
 
@@ -25,4 +29,5 @@
 | O1 | τ_high / τ_low initial values for the HITL confidence gate | Phase 5 | P5 |
 | O2 | Whether multi-agent ships by default | Phase 3 gate result (B1 vs B0) | P3 |
 | O3 | Whether memory ships | Phase 4 ablation result | P4 |
-| O4 | Repo name (`evo-mas` vs a longer formal name) | README / report / slides citations | W1 |
+| ~~O4~~ | ~~Repo name~~ | **closed** — keep `evo-mas` | — |
+| O5 | Second member's name and GitHub handle | commit-history evidence | W2 |
