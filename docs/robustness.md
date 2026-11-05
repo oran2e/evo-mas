@@ -35,6 +35,7 @@ Every finding below is either **fixed in this change**, **enforced by CI from no
 | F-10 | MEDIUM | git tool | An agent with `git.push` can pollute the graded commit history, and a retried push can duplicate commits. | **fixed in contract** — git tool disabled in graded runs; orchestrator-only and behind an explicit allowlist. §15. |
 | F-11 | LOW | evidence | `runs/` is gitignored, so `report.json` — the only admissible source for report numbers — was not preserved anywhere. | **fixed** — CI uploads it as an artifact with 90-day retention; `deliver` job also emits `commit-history.txt` and `contributors.txt`. |
 | F-12 | MEDIUM | team | Team is 2 with broad shared ownership. The spec grades **each** member's contribution; a lopsided history reads as one author plus a passenger. | **monitored** — `deliver` emits `git shortlog -sn` on every push. Check monthly. Add the second handle in `HANDBOOK.md` §9 Q7. |
+| F-13 | LOW | reproducibility | `ubuntu-latest` is a moving target (announced migration to Ubuntu 26); official actions v4/v5 still target Node 20 and ran under a forced Node 24. A mid-project image change would silently alter the measured environment. | **fixed** — both jobs pinned to `ubuntu-24.04`, official actions bumped to v7 (Node 24). Two green runs confirm. |
 
 No finding was waived. Two remain open by nature: key rotation (end of project) and the second
 member's GitHub handle.
