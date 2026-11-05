@@ -1,7 +1,9 @@
 # Evolutionary Multi-Agent Collaboration System
 
+[![CI/CD](https://github.com/oran2e/evo-mas/actions/workflows/ci.yml/badge.svg)](https://github.com/oran2e/evo-mas/actions/workflows/ci.yml)
+
 NLP final project — a domain-general task executor that finishes unattended.
-Repository: https://github.com/oran2e/evo-mas
+Repository: https://github.com/oran2e/evo-mas · Team of 2
 
 ## Start here
 
@@ -11,6 +13,17 @@ Repository: https://github.com/oran2e/evo-mas
   [`docs/architecture.md`](docs/architecture.md)
 - **Execution plan** (8 phases, each with a gate): [`docs/plan.md`](docs/plan.md)
 - **Decision log**: [`docs/decisions.md`](docs/decisions.md)
+- **Robustness review**: [`docs/robustness.md`](docs/robustness.md)
+
+## Before pushing
+
+```bash
+python scripts/robustness_check.py   # secrets, timeouts, swallowed errors, isolation
+gh run list --limit 5               # CI status
+```
+
+CI (`.github/workflows/ci.yml`) runs the same gate on every push/PR, then packages the docs
+bundle, commit history and contributor stats as artifacts.
 
 ## Backbone
 
