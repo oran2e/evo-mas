@@ -14,6 +14,8 @@ Repository: https://github.com/oran2e/evo-mas · Team of 2
 - **Execution plan** (8 phases, each with a gate): [`docs/plan.md`](docs/plan.md)
 - **Decision log**: [`docs/decisions.md`](docs/decisions.md)
 - **Robustness review**: [`docs/robustness.md`](docs/robustness.md)
+- **Development prompt** (paste into a coding session to start a phase):
+  [`docs/DEV_PROMPT.md`](docs/DEV_PROMPT.md)
 
 ## Before pushing
 
