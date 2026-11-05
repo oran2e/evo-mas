@@ -1,0 +1,28 @@
+# Decision Log
+
+> ADR-lite. One entry per judgement call. Append only — never rewrite history.
+> Format: date · decision · reason · evidence · reversible?
+> Mirrored as a summary table in `HANDBOOK.md` §3.6.
+
+| date | id | decision | reason | evidence | reversible? |
+|---|---|---|---|---|---|
+| 2026-10-27 | D0 | Frame the project as a domain-general unattended task executor, not a vertical demo | The Test Set is unknown and only `.md`/`.txt` are allowed; domain-specific tuning cannot generalise | assignment spec §3–§4 | no |
+| 2026-10-27 | D1 | Termination is rendered by machine-checkable `done_when` predicates, never by an agent's self-report | Largest single intervention in MAST: one high-level objective verification step = +15.6% success, same model | MAST, NeurIPS 2025 | no |
+| 2026-10-27 | D2 | Bounded Contract-Net (announce → bid → award), one round, no negotiation loop | Free-form debate causes step repetition and O(n²) context growth | MAST: step repetition 15.7%, system design 44.2% | yes |
+| 2026-10-27 | D3 | Subprocess + per-agent directory isolation; Docker is a pluggable backend, off by default | 1–2 s container cold start per call would dominate the execution-time metric | endpoint probe, vLLM tp8 | yes |
+| 2026-10-27 | D4 | Build on native OpenAI tool calls; no ReAct text parser fallback | Verified working on HKGAI on day 1, including tool-result round-trip | `architecture.md` §14 | no |
+| 2026-10-27 | D5 | Memory ships only if the 12-task ablation shows Δcompletion > 0 | Otherwise "evolution" is an unfalsifiable claim in the report | `plan.md` Phase 4 gate | yes |
+| 2026-10-27 | D6 | Write our own orchestration layer; do not use LangGraph / AutoGen | The graded artefact is the routing logic; frameworks hide it and remove context control | project scope | yes |
+| 2026-11-05 | D7 | Route **single-agent by default**; fan-out only when it earns lower wall-clock or higher TCR | Multi-agent gains over single agents "often remain minimal"; both graded metrics punish extra turns | MAST + Phase 3 gate design | yes, by measured gate |
+| 2026-11-05 | D8 | Tool schemas: ≤3 flat required params, validation in handler, errors returned as `ok=False` data | Right-tool-wrong-arguments calls succeed silently and corrupt artifacts; strict-schema compilation breaks on nested conditionals | open-model tool-calling literature | no |
+| 2026-11-05 | D9 | Public GitHub repo `oran2e/evo-mas`, daily commits from day 1, key in `.env` only | Commit history is graded and cannot be reconstructed; key leakage is an integrity risk | assignment spec §Deliverables | no |
+| 2026-11-05 | D10 | `HANDBOOK.md` is a hub that links to `architecture.md` / `plan.md` instead of duplicating them | Two copies of a contract drift apart | — | yes |
+
+## Open decisions
+
+| id | pending decision | blocking | due |
+|---|---|---|---|
+| O1 | τ_high / τ_low initial values for the HITL confidence gate | Phase 5 | P5 |
+| O2 | Whether multi-agent ships by default | Phase 3 gate result (B1 vs B0) | P3 |
+| O3 | Whether memory ships | Phase 4 ablation result | P4 |
+| O4 | Repo name (`evo-mas` vs a longer formal name) | README / report / slides citations | W1 |
