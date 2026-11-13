@@ -39,29 +39,17 @@ jobs:
       - name: Secret & robustness gate
         run: python scripts/robustness_check.py
 
-      - name: Lint (activates as soon as application code exists)
-        run: |
-          if find mas bench -name '*.py' -print -quit | grep -q .; then
-            ruff check --select E4,E7,E9,F --line-length 100 mas bench scripts
-          else
-            echo "::notice::No application code yet (Phase 1) — lint skipped"
-          fi
+      - name: Lint
+        run: ruff check --select E4,E7,E9,F --line-length 100 mas bench scripts tests
 
-      - name: Unit tests
-        run: |
-          if ls tests/test_*.py >/dev/null 2>&1; then
-            pytest -q
-          else
-            echo "::notice::No tests yet — skipped"
-          fi
+      - name: Offline unit tests
+        run: python -m pytest -q
 
-      - name: Benchmark smoke test
-        run: |
-          if [ -f bench/runner.py ]; then
-            python -m bench.runner --tasks bench/tasks/ --out runs/ci/report.json
-          else
-            echo "::notice::bench/runner.py not built yet (Phase 1) — skipped"
-          fi
+      - name: Benchmark smoke test (stub, not model accuracy)
+        run: python -m bench.runner --tasks bench/tasks/ --out runs/ci/report.json
+
+      - name: Single-agent offline five-task replay (not model accuracy)
+        run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --out runs/ci/baseline-fake.json
 
       # runs/ is gitignored, so CI is the only place metrics evidence survives.
       - name: Upload metrics evidence
@@ -69,7 +57,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ci-report-${{ github.sha }}
-          path: runs/ci/report.json
+          path: runs/ci/*.json
           if-no-files-found: ignore
           retention-days: 90
 

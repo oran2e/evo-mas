@@ -325,3 +325,59 @@ not suggestions; they amend §4–§9 above where they conflict.
 Machine-enforceable parts live in `scripts/robustness_check.py`; the rest are checked at the
 Phase 2 / Phase 6 / freeze gates. **Re-review when Phase 2 lands.**
 
+## 16. Phase 1 implementation clarification — 2026-11-13
+
+The local P1 implementation deliberately executes no shell or untrusted code. Its
+spawned workers provide deadlines and crash containment, **not** an OS security
+sandbox. `cwd`, environment filtering and resource limits alone do not prevent a
+process from reading outside its directory; an OS isolation backend remains a P2 gate.
+
+For P1, artifact acceptance requires a nonempty regular UTF-8 file **and** a positive
+literal `file_contains.text` predicate on that artifact. Conflict-marker absence is
+only an additional integrity check, not sufficient positive evidence. Generated regex,
+script and pytest predicates are rejected rather than executed without isolation.
+The verifier reads complete bounded content rather than the agent-visible output cap.
+This narrows §4 for P1; the full vocabulary remains a future target.
+
+The runner processes `.md` tasks containing one JSON fence, labelled `split=smoke`.
+Actions are scripted and model calls/tokens are zero. Fresh per-run/per-task directories,
+task hashes and installed dependency versions are included in JSON evidence;
+`TCR_sub` is null until subtasks exist. Task/run deadlines include worker startup and
+allow a small bounded termination-cleanup overhead. Reports are atomically checkpointed
+between tasks. Storage failures and abrupt process/OS termination cannot be guaranteed
+recoverable; the last successfully written checkpoint remains the evidence.
+
+No live endpoint revalidation, multi-agent improvement, memory gain or SOTA claim is
+supported by these engineering smoke runs. See README for source-linked research
+hypotheses and the required held-out evaluation protocol.
+
+## 17. Phase 2 text-only vertical slice — 2026-11-13
+
+`mas/agent.py` now implements the single-agent native-tool-call loop. Public prompt
+fields are only goal, artifact and input filenames; expected predicate text and
+scripted fake trajectories are not visible to the planner. All call IDs receive matching
+OpenAI tool observations, and repeated IDs / excessive batches are rejected before
+side effects. Independent verification runs after tool batches and plain final replies;
+valid artifacts stop without paying for an extra final model turn. At most one explicit
+repair is allowed after a premature no-tool finish; every attempt shares one budget.
+
+`FileTools(writable_paths=(artifact,))` protects supplied inputs and prohibits undeclared
+outputs. This is application-level file guarding, not an OS boundary. Shell, search,
+git and executable predicates remain disabled. The five heterogeneous tasks include a
+static code text patch, never code execution. Full P2 approval still requires a real
+HKGAI baseline and an OS-isolated execution backend before enabling shell.
+
+Runner modes are explicit: default `stub` only for smoke; `fake` requires a separate
+fixture and development split; `live` requires `--allow-live` plus configured HKGAI
+credentials. Invalid configuration produces an aborted report without a model request.
+Repeated runs have separate workspaces. Mixed splits, duplicate IDs, input/artifact
+collisions and model tasks containing stub actions are rejected.
+
+The parent observes bounded progress snapshots containing calls, known usage and
+trajectories; a hard task deadline terminates the worker. Requests still in flight on
+kill have unknown total tokens, represented as null plus KnownTokens, not zero.
+Synchronous SDK errors retain conservative reservations. The runner is sequential;
+process-local model semaphore and bus are not distributed coordination. Fake token
+counts are synthetic and replay TCR is an engineering regression only, not model
+accuracy, an evolution ablation, or a SOTA claim.
+
