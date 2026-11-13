@@ -35,9 +35,8 @@ class AgentTests(unittest.TestCase):
         self.addCleanup(patch.stopall)
         patch.object(socket, "create_connection", side_effect=AssertionError("network forbidden")).start()
         patch.object(socket.socket, "connect", side_effect=AssertionError("network forbidden")).start()
-        if not TEST_TEMP.parent.is_dir():
-            raise AssertionError("repository runs directory must exist")
-        TEST_TEMP.mkdir(exist_ok=True)
+        # A fresh CI checkout has no runs/ directory; tests create their own.
+        TEST_TEMP.mkdir(parents=True, exist_ok=True)
         if not TEST_TEMP.is_dir():
             raise AssertionError("dedicated test directory must exist")
         # 只创建本项目专用目录，不触发系统临时目录扫描或清理。
