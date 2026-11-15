@@ -226,7 +226,9 @@ def execute_agent(task: dict[str, Any], workspace: Path, options: dict[str, Any]
     return run_agent(task["goal"], task["artifact"], sorted(task.get("inputs", {})),
                      llm, tools, budget, lambda: verify(task, grader),
                      max_turns=options["max_turns"], max_repairs=options["max_repairs"],
-                     max_output_tokens=options["max_output_tokens"], progress=progress)
+                     max_output_tokens=options["max_output_tokens"], progress=progress,
+                     feedback_mode=options.get("feedback_mode", "plain"),
+                     stall_limit=options.get("stall_limit", 0))
 
 
 def worker(task: dict[str, Any], workspace: str, connection: Any,
@@ -366,7 +368,8 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         backend: str = "stub", fixture: Path | None = None, allow_live: bool = False,
         env_file: Path | None = None, repeats: int = 1, max_turns: int = 8,
         max_calls: int = 8, max_tokens: int = 32_000, max_repairs: int = 1,
-        max_output_tokens: int = 1024) -> dict[str, Any]:
+        max_output_tokens: int = 1024, feedback_mode: str = "plain",
+        stall_limit: int = 0) -> dict[str, Any]:
     started = time.monotonic()
     deadline = started
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -384,7 +387,8 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         "token_source": "provider_usage_or_conservative_reservation" if backend == "live" else
                         ("synthetic_fixture" if backend == "fake" else "none"),
         "budget": {"max_turns": max_turns, "max_calls": max_calls, "max_tokens": max_tokens,
-                   "max_repairs": max_repairs, "max_output_tokens": max_output_tokens},
+                   "max_repairs": max_repairs, "max_output_tokens": max_output_tokens,
+                   "feedback_mode": feedback_mode, "stall_limit": stall_limit},
         "tasks": [], "errors": [], "status": "running",
     }
     checkpoint(out, report)
@@ -401,6 +405,10 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                 or max_output_tokens > 8192 or type(max_repairs) is not int
                 or not 0 <= max_repairs <= 1):
             raise TaskError("agent_budget_cap")
+        if not isinstance(feedback_mode, str) or feedback_mode not in {"plain", "structured"}:
+            raise TaskError("invalid_feedback_mode")
+        if type(stall_limit) is not int or not 0 <= stall_limit <= 8:
+            raise TaskError("invalid_stall_limit")
         records = {}
         if backend == "fake":
             if fixture is None:
@@ -455,6 +463,7 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                                "max_turns": max_turns, "max_calls": max_calls,
                                "max_tokens": max_tokens, "max_repairs": max_repairs,
                                "max_output_tokens": max_output_tokens,
+                               "feedback_mode": feedback_mode, "stall_limit": stall_limit,
                                "seconds": min(task.get("seconds", 5), max(0, remaining))}
                     if remaining <= 0:
                         row = failed_row(task["id"], "run_deadline")
@@ -493,11 +502,18 @@ def main() -> int:
     parser.add_argument("--max-calls", type=int, default=8)
     parser.add_argument("--max-tokens", type=int, default=32000)
     parser.add_argument("--max-repairs", type=int, default=1)
+    parser.add_argument("--feedback-mode", choices=("plain", "structured"), default="plain",
+                        help="plain reproduces the recorded live baseline; structured adds "
+                             "answer-free diagnostics to verification feedback")
+    parser.add_argument("--stall-limit", type=int, default=0,
+                        help="abort after N consecutive verifications with unchanged failed "
+                             "checks (0 disables; an ablation switch, not a default)")
     args = parser.parse_args()
     report = run(args.tasks, args.out, args.run_seconds, backend=args.backend,
                  fixture=args.fixture, allow_live=args.allow_live, env_file=args.env_file,
                  repeats=args.repeats, max_turns=args.max_turns, max_calls=args.max_calls,
-                 max_tokens=args.max_tokens, max_repairs=args.max_repairs)
+                 max_tokens=args.max_tokens, max_repairs=args.max_repairs,
+                 feedback_mode=args.feedback_mode, stall_limit=args.stall_limit)
     metrics = report["aggregate"]
     print(f"{metrics['passed_tasks']}/{metrics['total_tasks']} passed ({args.backend}); {args.out}")
     return 0 if report["status"] == "completed" else 1

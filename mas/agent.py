@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import time
 from collections.abc import Callable
@@ -29,10 +30,45 @@ _KINDS = {
     "artifact_nonempty", "file_exists", "file_contains", "no_conflict_marker",
     "script_exits_zero", "tests_pass",
 }
+_FEEDBACK_MODES = {"plain", "structured"}
+# Static strategy hints. They are assembled only from counters and predicate
+# *kinds*, never from the verifier's expected values or fixture text.
+_HINT_EMPTY = "产物文件仍为空或不存在；先用 fs_write 写入完整内容，不要只用文字声明完成。"
+_HINT_CONTENT = "产物已有内容，但仍有检查项未通过；逐条核对任务目标中的约束，补齐后一次性重写。"
+_HINT_REPEAT = "检测到与上一轮完全相同的写入内容；请改变策略，不要重复提交同一份产物。"
 
 
 class _VerifierError(Exception):
     pass
+
+
+def _write_fingerprint(arguments: str) -> str | None:
+    """Short, one-way digest of a write's content; never the content itself."""
+    try:
+        pairs = json.loads(arguments, object_pairs_hook=lambda items: items)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    if not isinstance(pairs, list):
+        return None
+    content = None
+    for pair in pairs:
+        if isinstance(pair, tuple) and len(pair) == 2 and pair[0] == "content":
+            content = pair[1]
+    if not isinstance(content, str):
+        return None
+    return hashlib.sha256(content.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _guidance(info: dict) -> str:
+    parts = [_HINT_EMPTY if info["artifact_state"] == "empty_or_missing" else _HINT_CONTENT]
+    if info["repeated_write"]:
+        parts.append(_HINT_REPEAT)
+    if info["unchanged_failures"]:
+        parts.append(f"连续 {info['unchanged_failures']} 次验证的失败项未变化。")
+    parts.append(
+        f"剩余模型调用 {info['remaining_calls']} 次、剩余轮次 {info['remaining_turns']} 轮。"
+    )
+    return "".join(parts)
 
 
 def _limit(value: int, name: str, maximum: int, minimum: int = 0) -> None:
@@ -97,11 +133,16 @@ def run_agent(
     max_output_tokens=1024,
     progress: Callable[[dict], None] | None = None,
     prompt=DEFAULT_PROMPT,
+    feedback_mode="plain",
+    stall_limit=0,
 ) -> dict:
     _limit(max_turns, "max_turns", 64)
     _limit(max_repairs, "max_repairs", 1)
     _limit(max_tools_per_turn, "max_tools_per_turn", 16)
     _limit(max_output_tokens, "max_output_tokens", 32768, 1)
+    _limit(stall_limit, "stall_limit", 8)
+    if not isinstance(feedback_mode, str) or feedback_mode not in _FEEDBACK_MODES:
+        raise ValueError("feedback_mode must be plain or structured")
     if (
         not isinstance(goal, str) or len(goal) > _MAX_CONTENT
         or not isinstance(prompt, str) or len(prompt) > _MAX_CONTENT
@@ -134,6 +175,15 @@ def run_agent(
     failure_class: str | None = "turn_limit"
     error_type: str | None = None
     crashed = False
+    # Stagnation signals are derived only from already-sanitized predicates and
+    # one-way digests of the agent's own writes. No verifier expectation is read.
+    turn_writes: list[str] = []
+    last_writes: tuple[str, ...] = ()
+    last_failure_signature: tuple[tuple[str, str], ...] | None = None
+    stall_streak = 0
+    stall_events = 0
+    repeated_writes = 0
+    diagnostics: dict = {}
 
     def snapshot() -> dict:
         result = {
@@ -153,6 +203,11 @@ def run_agent(
             "predicates": copy.deepcopy(predicates),
             "repairs": repairs,
             "transcript": copy.deepcopy(transcript),
+            "feedback_mode": feedback_mode,
+            "stall_limit": stall_limit,
+            "stall_events": stall_events,
+            "repeated_writes": repeated_writes,
+            "diagnostics": copy.deepcopy(diagnostics),
         }
         if error_type is not None:
             result["error_type"] = error_type
@@ -196,20 +251,68 @@ def run_agent(
                       "predicates": copy.deepcopy(predicates)})
         return accepted
 
-    def feedback(reason: str) -> None:
+    def feedback(reason: str) -> bool:
+        """Append a verification-failed turn; return True when stagnation aborts.
+
+        In ``plain`` mode the payload is byte-for-byte the original one, so the
+        recorded live baseline stays reproducible. ``structured`` adds only
+        counters and predicate *kinds* derived from the sanitized predicates.
+        """
+        nonlocal stall_streak, stall_events, repeated_writes, diagnostics
+        nonlocal last_failure_signature, last_writes
         failed = [
             {"kind": item["kind"], "path": item["path"], "reason": item["reason"]}
             for item in predicates if not item["passed"]
         ]
+        signature = tuple(sorted((item["kind"], item["path"]) for item in failed))
+        writes = tuple(turn_writes)
+        repeated = bool(writes) and writes == last_writes
+        if repeated:
+            repeated_writes += 1
+        # "No verifier progress" = the same set of checks keeps failing. This is
+        # deliberately a verification-level signal, not a semantic similarity
+        # judgement, and it never inspects expected predicate values.
+        stagnant = signature == last_failure_signature
+        stall_streak = stall_streak + 1 if stagnant else 0
+        if stagnant:
+            stall_events += 1
+        last_failure_signature = signature
+        # A turn with no successful write must not erase the previous digest;
+        # otherwise a plain-text "done" would mask a genuine repeated write.
+        if writes:
+            last_writes = writes
+        artifact_check = next(
+            (item for item in predicates
+             if item["kind"] == "artifact_nonempty" and item["path"] == artifact), None,
+        )
+        info = {
+            "failed_checks": len(failed),
+            "total_checks": len(predicates),
+            "failed_kinds": sorted({item["kind"] for item in failed}),
+            "artifact_state": ("unknown" if artifact_check is None else
+                               "present" if artifact_check["passed"] else "empty_or_missing"),
+            "repeated_write": repeated,
+            "unchanged_failures": stall_streak,
+            "remaining_calls": max(0, budget.max_calls - budget.calls),
+            "remaining_turns": max(0, max_turns - turn),
+        }
+        diagnostics = info
+        payload = {
+            "verification": "failed", "reason": reason,
+            "checks": failed or [{"kind": "verification", "path": artifact,
+                                  "reason": "no_checks"}],
+        }
+        if feedback_mode == "structured":
+            payload["diagnostics"] = info
+            payload["guidance"] = _guidance(info)
         transcript.append({"role": "user", "content": json.dumps(
-            {"verification": "failed", "reason": reason,
-             "checks": failed or [{"kind": "verification", "path": artifact,
-                                    "reason": "no_checks"}]},
-            ensure_ascii=False,
+            payload, ensure_ascii=False,
         )})
+        return bool(stall_limit and stall_streak >= stall_limit)
 
     try:
         for turn in range(1, max_turns + 1):
+            turn_writes = []
             notify()
             gate_time()
             if (
@@ -307,6 +410,10 @@ def run_agent(
                         data = _tool_data(ToolResult(
                             False, "", "TOOL_EXCEPTION: " + type(error).__name__, (), 0,
                         ))
+                    if data["ok"] and call.name == "fs_write":
+                        fingerprint = _write_fingerprint(call.arguments)
+                        if fingerprint is not None:
+                            turn_writes.append(fingerprint)
                     trace.append({
                         "event": "tool", "turn": turn,
                         "name": call.name, "tool": call.name, "id": call.id,
@@ -328,7 +435,9 @@ def run_agent(
                 if check():
                     passed, failure_class = True, None
                     break
-                feedback("predicate_miss")
+                if feedback("predicate_miss"):
+                    failure_class = "stalled"
+                    break
                 notify()
             else:
                 if check():
@@ -338,7 +447,9 @@ def run_agent(
                     failure_class = "predicate_miss"
                     break
                 repairs += 1
-                feedback("repair_required")
+                if feedback("repair_required"):
+                    failure_class = "stalled"
+                    break
                 notify()
     except BudgetExceeded:
         failure_class = "budget_exceeded"

@@ -38,4 +38,8 @@ def aggregate(results: list[dict[str, Any]]) -> dict[str, Any]:
         "CrashRate": sum(row.get("crashed", False) for row in results) / total if total else None,
         "PredicatePassRate": sum(p["passed"] for p in checks) / len(checks) if checks else None,
         "failure_counts": dict(Counter(row["failure_class"] for row in results if not row["passed"])),
+        # Stagnation telemetry is optional so older reports stay aggregatable.
+        "StallEvents": sum(row.get("stall_events", 0) for row in results),
+        "RepeatedWrites": sum(row.get("repeated_writes", 0) for row in results),
+        "StalledTasks": sum(row.get("failure_class") == "stalled" for row in results),
     }

@@ -50,7 +50,7 @@ python -m bench.runner --tasks bench/tasks/ --out runs/dev/report.json
 |---|---|
 | P0 endpoint probe | done |
 | P1 harness before agents | implemented locally — offline acceptance results below; remote CI unverified |
-| P2 single-agent slice | text-only tool loop and first live five-task baseline implemented locally (2/5 under strict predicates); shell/OS-isolation gate still pending |
+| P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in answer-free structured feedback + stagnation telemetry added 2026-11-15; shell/OS-isolation gate still pending |
 | P3 multi-agent + gate | pending |
 | P4 memory & evolution | pending |
 | P5 HITL & robustness | pending |
@@ -133,11 +133,59 @@ uncertainty intervals, no held-out test set, no multi-agent or evolution compari
 and no claim of SOTA or generalisation. It is the baseline that those later experiments
 must beat under matched budgets.
 
+### Verification-aware repair (opt-in ablation, 2026-11-15)
+
+The first live baseline exposed MAST's largest failure mode directly: two tasks kept
+rewriting until the 8-call cap with an unchanged set of failing checks. The verifier
+already reports failures without expected text, but the feedback was too coarse for the
+model to tell *what kind* of failure it was. Two switches are now available, both
+**off by default so the recorded baseline stays reproducible**:
+
+| switch | default | effect |
+|---|---|---|
+| `--feedback-mode structured` | `plain` | adds `diagnostics` + a static `guidance` string to verification feedback |
+| `--stall-limit N` | `0` (off) | aborts after N consecutive verifications whose failed-check set is unchanged (`failure_class=stalled`) |
+
+`diagnostics` contains only counters and predicate **kinds** derived from the already
+sanitized predicate list: failed/total check counts, sorted `failed_kinds`,
+`artifact_state` (`present` / `empty_or_missing` / `unknown`), `repeated_write`,
+`unchanged_failures`, remaining calls and turns. `guidance` is assembled from fixed
+Chinese templates. Expected predicate text, fixture responses and raw verifier
+`reason` fields never enter the transcript; write digests are short one-way hashes
+that never include content. `artifact_state=unknown` is reported when the verifier
+exposes no `artifact_nonempty` predicate, rather than reading the file behind the
+verifier's back. `checks` keeps its exact original shape, and in `plain` mode the
+feedback payload is byte-for-byte identical to the recorded live run.
+
+The stagnation signal is **passive telemetry** in every mode (`stall_events`,
+`repeated_writes`, `StallEvents`, `RepeatedWrites`, `StalledTasks` in the aggregate);
+only the abort is gated. It detects *no verifier progress*, not semantic similarity —
+a rewrite that changes wording but fails the same checks is still "stalled". That is
+deliberately conservative and must be validated on live tasks before being enabled
+by default.
+
+```bash
+# Matched-budget ablation pair (development fixtures only, no live credentials):
+python -m bench.runner --backend fake --tasks bench/tasks/development \
+  --fixture bench/fixtures/development.json --repeats 3 --out runs/phase2/replay-plain.json
+python -m bench.runner --backend fake --tasks bench/tasks/development \
+  --fixture bench/fixtures/development.json --repeats 3 \
+  --feedback-mode structured --stall-limit 2 --out runs/phase2/replay-structured.json
+```
+
+**These replays are plumbing checks, not evidence of improvement.** Scripted fake
+replies do not read feedback, so both arms return the same 15/15. In the offline unit
+test with a deliberately repeated write, the abort saves one model call; that is a
+demonstration of the mechanism, not a measured live gain. No live run has been
+repeated with these switches, so no TCR, confidence interval or generalisation claim
+is made. The switches exist so that a later authorized live comparison can hold the
+budget fixed and vary exactly one factor.
+
 The full P2 gate is **still not passed**: shell/code execution has no OS-level isolation
-backend. Next: improve verification-aware repair without leaking expected answers,
-repeat the live baseline with confidence intervals, add an OS-isolated execution backend
-before shell, and only then test conditional multi-agent collaboration and GEPA-style
-reflective optimisation.
+backend. Next: repeat the live baseline with confidence intervals and validate these
+switches under matched budgets, add an OS-isolated execution backend before shell, and
+only then test conditional multi-agent collaboration and GEPA-style reflective
+optimisation.
 
 ### Research direction (checked 2026-11-13; evolution not implemented yet)
 

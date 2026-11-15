@@ -92,7 +92,7 @@ assignment says "multi-agent" is how you lose both metrics.
 
 | MAST mode | our countermeasure |
 |---|---|
-| step repetition (15.7%) | `max_turns`, done-fact ledger, no re-announce of finished work |
+| step repetition (15.7%) | `max_turns`, done-fact ledger, no re-announce of finished work; **P2 addition (2026-11-15)**: passive `stall_events` telemetry plus an opt-in `--stall-limit` abort, and `--feedback-mode structured` answer-free diagnostics. Observed in the first live baseline (2 tasks hit the call cap after repeated rewrites) and in the scripted patch fixture's plain-text `done` turn. Opt-in only; live ablation under matched budgets is still pending |
 | unaware of termination (12.4%) | `done_when` predicates + global deadline |
 | reasoning–action mismatch (13.2%) | every tool result returned verbatim to the model; no silent handling |
 | no/incomplete verification (8.2%) | verifier is a separate pass with its own predicate list |

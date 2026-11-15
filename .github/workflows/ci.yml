@@ -51,6 +51,11 @@ jobs:
       - name: Single-agent offline five-task replay (not model accuracy)
         run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --out runs/ci/baseline-fake.json
 
+      # Opt-in ablation path: structured feedback + stagnation abort must also
+      # work on a clean checkout. Scripted replies cannot measure model gains.
+      - name: Structured-feedback ablation replay (plumbing only)
+        run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --feedback-mode structured --stall-limit 2 --out runs/ci/ablation-fake.json
+
       # runs/ is gitignored, so CI is the only place metrics evidence survives.
       - name: Upload metrics evidence
         if: always()
