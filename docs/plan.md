@@ -99,6 +99,15 @@ assignment says "multi-agent" is how you lose both metrics.
 | premature termination (6.2%) | artifact existence is mandatory before DONE |
 | fail to ask clarification (6.8%) | `QUESTION` message type + confidence gate |
 
+**Evaluation protocol gate (2026-11-16).** Before P4 optimisation, use
+`bench/splits.py` to build a seed-reproducible, digest-validated manifest and
+`bench/runner.py --split-manifest ... --split ...` to keep held-out tasks frozen
+(no reflection, memory retrieval or prompt evolution). Report seeded bootstrap
+intervals and paired same-budget deltas via `bench/stats.py`; a single repeat has
+no estimable interval. The current 5-task pool has one task per family, so it is
+not family-disjoint — extend it to at least three tasks per family before claiming
+a held-out result. This is protocol plumbing, not model-accuracy evidence.
+
 ## Phase 7 — Test Set freeze (≈ W6)
 
 Features frozen. Only: timeouts, fallbacks, prompt fixes that move a measured number.

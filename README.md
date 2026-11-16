@@ -50,7 +50,7 @@ python -m bench.runner --tasks bench/tasks/ --out runs/dev/report.json
 |---|---|
 | P0 endpoint probe | done |
 | P1 harness before agents | implemented locally — offline acceptance results below; remote CI unverified |
-| P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in answer-free structured feedback + stagnation telemetry added 2026-11-15; shell/OS-isolation gate still pending |
+| P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in structured feedback + stagnation telemetry (2026-11-15) and deterministic evaluation-split protocol (2026-11-16); shell/OS-isolation gate still pending |
 | P3 multi-agent + gate | pending |
 | P4 memory & evolution | pending |
 | P5 HITL & robustness | pending |
@@ -181,11 +181,41 @@ repeated with these switches, so no TCR, confidence interval or generalisation c
 is made. The switches exist so that a later authorized live comparison can hold the
 budget fixed and vary exactly one factor.
 
+### Evaluation protocol (2026-11-16)
+
+Before any live comparison, the runner supports an explicit, deterministic split protocol.
+This is plumbing for a future matched-budget experiment, not an accuracy result.
+
+- `bench/splits.py` builds a seed-reproducible manifest assigning each public task id to
+  `development` / `selection` / `heldout`, stratified by `family` with largest-remainder
+  allocation. Assignments are one-to-one; the manifest carries a SHA-256 digest that is
+  re-validated on load.
+- `bench/runner.py --split-manifest <file> --split <name>` restricts a run to one split and
+  records an `evaluation_protocol` block in the report. A `heldout` run is marked
+  `heldout_locked` with a freeze notice: no reflection, memory retrieval or prompt
+  evolution may touch it. The scripted `fake` backend is limited to `development`, so a
+  replay cannot score the final evaluation set. All of this is opt-in: without a manifest
+  the report is byte-for-byte unchanged.
+- `bench/stats.py` provides seeded percentile-bootstrap confidence intervals for per-repeat
+  metrics and paired deltas for two arms under the same budget. A single repeat yields a
+  null interval rather than a deceptively tight one.
+
+**Honest data constraint.** The current five-task pool has five distinct families with one
+task each, so it is *not* family-disjoint: a split would leak family types into the held-out
+set. `build_manifest` reports `family_disjoint: false` and lists the underpopulated
+families instead of pretending the constraint is satisfied. A real family-disjoint
+feedback/selection/held-out design needs at least three tasks per family; the pool must be
+extended before any held-out claim is made.
+
+No live request, repeated live baseline, live confidence interval, held-out score,
+multi-agent comparison or evolution experiment was performed here. See
+`runs/phase2/evaluation-protocol.json` for the offline demonstration.
+
 The full P2 gate is **still not passed**: shell/code execution has no OS-level isolation
-backend. Next: repeat the live baseline with confidence intervals and validate these
-switches under matched budgets, add an OS-isolated execution backend before shell, and
-only then test conditional multi-agent collaboration and GEPA-style reflective
-optimisation.
+backend. Next: extend the task pool until splits are family-disjoint, repeat the live
+baseline with confidence intervals and validate these switches under matched budgets, add
+an OS-isolated execution backend before shell, and only then test conditional multi-agent
+collaboration and GEPA-style reflective optimisation.
 
 ### Research direction (checked 2026-11-13; evolution not implemented yet)
 

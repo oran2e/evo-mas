@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from bench.metrics import aggregate
+from bench.splits import SplitError, load_manifest, split_ids
 from mas.llm import Budget, Config, FakeLLM, LiveLLM, Reply, ToolCall
 from mas.tools.fs import FileTools
 
@@ -61,7 +62,8 @@ def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
-def load_task(path: Path, *, backend: str = "stub") -> dict[str, Any]:
+def read_task_object(path: Path) -> dict[str, Any]:
+    """Parse the single JSON fence without contract validation (used for split filtering)."""
     if path.is_symlink() or path.stat().st_size > MAX_TASK_BYTES:
         raise TaskError("invalid_task_file")
     text = path.read_text(encoding="utf-8")
@@ -77,6 +79,11 @@ def load_task(path: Path, *, backend: str = "stub") -> dict[str, Any]:
     task = json.loads(body, object_pairs_hook=unique_object)
     if not isinstance(task, dict):
         raise TaskError("invalid_task_object")
+    return task
+
+
+def load_task(path: Path, *, backend: str = "stub") -> dict[str, Any]:
+    task = read_task_object(path)
     required = {"id", "goal", "artifact", "done_when"}
     optional = {"seconds", "split", "family", "inputs"}
     if backend == "stub":
@@ -369,7 +376,8 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         env_file: Path | None = None, repeats: int = 1, max_turns: int = 8,
         max_calls: int = 8, max_tokens: int = 32_000, max_repairs: int = 1,
         max_output_tokens: int = 1024, feedback_mode: str = "plain",
-        stall_limit: int = 0) -> dict[str, Any]:
+        stall_limit: int = 0, split_manifest: Path | None = None,
+        split: str | None = None) -> dict[str, Any]:
     started = time.monotonic()
     deadline = started
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -409,6 +417,43 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
             raise TaskError("invalid_feedback_mode")
         if type(stall_limit) is not int or not 0 <= stall_limit <= 8:
             raise TaskError("invalid_stall_limit")
+
+        # Evaluation protocol: opt-in. Without a manifest the runner is unchanged.
+        allowed_ids: set[str] | None = None
+        if split is not None and split_manifest is None:
+            raise TaskError("split_requires_manifest")
+        if split_manifest is not None:
+            if not isinstance(split, str) or not split:
+                raise TaskError("split_required_with_manifest")
+            try:
+                manifest = load_manifest(split_manifest)
+            except (SplitError, ValueError, OSError) as error:
+                raise TaskError("invalid_split_manifest") from error
+            if split not in manifest["names"]:
+                raise TaskError("unknown_split")
+            # The fake backend replays scripted development fixtures only; it has
+            # no business touching selection or held-out evaluation tasks.
+            if backend in {"stub", "fake"} and split != "development":
+                raise TaskError("nonlive_backend_requires_development_split")
+            allowed_ids = split_ids(manifest, split)
+            if not allowed_ids:
+                raise TaskError("empty_split")
+            report["evaluation_protocol"] = {
+                "manifest_sha256": manifest["digest"],
+                "manifest_name": split_manifest.name,
+                "seed": manifest["seed"],
+                "split": split,
+                "split_task_count": len(allowed_ids),
+                "family_disjoint": manifest.get("family_disjoint", False),
+                "underpopulated_families": manifest.get("underpopulated_families", []),
+                "heldout_locked": split == "heldout",
+            }
+            if split == "heldout":
+                report["notice"] = (
+                    "HELD-OUT FINAL EVALUATION ONLY: these tasks must not be used for "
+                    "reflection, memory retrieval or prompt evolution; freeze prompts and "
+                    "memory before scoring. " + report["notice"]
+                )
         records = {}
         if backend == "fake":
             if fixture is None:
@@ -424,6 +469,18 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         if not tasks_dir.is_dir():
             raise TaskError("tasks_directory_missing")
         files = sorted(tasks_dir.glob("*.md"))
+        if allowed_ids is not None:
+            selected: list[Path] = []
+            matched_ids: set[str] = set()
+            for path in files:
+                contract_id = read_task_object(path).get("id")
+                if contract_id in allowed_ids:
+                    selected.append(path)
+                    matched_ids.add(contract_id)
+            missing = allowed_ids - matched_ids
+            if missing:
+                raise TaskError("manifest_task_missing")
+            files = selected
         if not 1 <= len(files) <= MAX_TASKS:
             raise TaskError("invalid_task_count")
         seen: dict[str, Path] = {}
@@ -438,6 +495,9 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                     continue
                 try:
                     task = load_task(path, backend=backend)
+                    if allowed_ids is not None:
+                        if task["id"] not in allowed_ids or task.get("split") != split:
+                            raise TaskError("manifest_split_mismatch")
                     if task["id"] in seen and seen[task["id"]] != path:
                         raise TaskError("duplicate_task_id")
                     seen[task["id"]] = path
@@ -508,12 +568,18 @@ def main() -> int:
     parser.add_argument("--stall-limit", type=int, default=0,
                         help="abort after N consecutive verifications with unchanged failed "
                              "checks (0 disables; an ablation switch, not a default)")
+    parser.add_argument("--split-manifest", type=Path,
+                        help="opt-in evaluation protocol: deterministic split manifest; "
+                             "restricts the run to one split and records a frozen-set notice")
+    parser.add_argument("--split", choices=("development", "selection", "heldout"),
+                        help="split to run; requires --split-manifest")
     args = parser.parse_args()
     report = run(args.tasks, args.out, args.run_seconds, backend=args.backend,
                  fixture=args.fixture, allow_live=args.allow_live, env_file=args.env_file,
                  repeats=args.repeats, max_turns=args.max_turns, max_calls=args.max_calls,
                  max_tokens=args.max_tokens, max_repairs=args.max_repairs,
-                 feedback_mode=args.feedback_mode, stall_limit=args.stall_limit)
+                 feedback_mode=args.feedback_mode, stall_limit=args.stall_limit,
+                 split_manifest=args.split_manifest, split=args.split)
     metrics = report["aggregate"]
     print(f"{metrics['passed_tasks']}/{metrics['total_tasks']} passed ({args.backend}); {args.out}")
     return 0 if report["status"] == "completed" else 1

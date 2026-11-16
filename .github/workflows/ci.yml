@@ -56,6 +56,13 @@ jobs:
       - name: Structured-feedback ablation replay (plumbing only)
         run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --feedback-mode structured --stall-limit 2 --out runs/ci/ablation-fake.json
 
+      # Evaluation protocol: the opt-in manifest gate must work on a clean checkout.
+      # No live request; the small pool is deliberately reported as not family-disjoint.
+      - name: Evaluation protocol smoke (plumbing only)
+        run: |
+          python -c 'import hashlib,json; from pathlib import Path; from bench.runner import read_task_object; from bench.splits import build_manifest; fs=sorted(Path("bench/tasks/development").glob("*.md")); tasks=[{"id":read_task_object(f)["id"],"family":read_task_object(f)["family"],"sha256":hashlib.sha256(f.read_bytes()).hexdigest()} for f in fs]; m=build_manifest(tasks,seed=20261116); Path("runs/ci").mkdir(parents=True,exist_ok=True); Path("runs/ci/manifest.json").write_text(json.dumps(m),encoding="utf-8")'
+          python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --split-manifest runs/ci/manifest.json --split development --out runs/ci/protocol-fake.json
+
       # runs/ is gitignored, so CI is the only place metrics evidence survives.
       - name: Upload metrics evidence
         if: always()
