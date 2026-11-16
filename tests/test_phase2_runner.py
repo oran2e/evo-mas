@@ -16,12 +16,12 @@ FIXTURE = ROOT / "bench/fixtures/development.json"
 def test_five_fake_tasks_through_real_tool_loop(tmp_path):
     report = run(TASKS, tmp_path / "report.json", backend="fake", fixture=FIXTURE)
     assert report["status"] == "completed"
-    assert report["aggregate"]["passed_tasks"] == report["aggregate"]["total_tasks"] == 5
-    assert report["aggregate"]["Turns"] == 12
-    assert report["aggregate"]["Tokens"] == 1440
+    assert report["aggregate"]["passed_tasks"] == report["aggregate"]["total_tasks"] == 15
+    assert report["aggregate"]["Turns"] == 36
+    assert report["aggregate"]["Tokens"] == 4320
     assert report["token_source"] == "synthetic_fixture"
     assert report["split"] == "development"
-    assert [row["calls"] for row in report["tasks"]] == [2, 2, 2, 2, 4]
+    assert [row["calls"] for row in report["tasks"]] == [2, 2, 2, 2, 4, 2, 2, 2, 2, 2, 2, 2, 2, 4, 4]
     assert report["tasks"][-1]["repairs"] == 1
     assert report["fixture_sha256"]
     for row in report["tasks"]:
@@ -34,9 +34,9 @@ def test_five_fake_tasks_through_real_tool_loop(tmp_path):
 
 def test_repetitions_have_independent_workspaces(tmp_path):
     report = run(TASKS, tmp_path / "report.json", backend="fake", fixture=FIXTURE, repeats=2)
-    assert report["aggregate"]["passed_tasks"] == 10
-    assert report["aggregate"]["Turns"] == 24
-    assert len({row["workspace"] for row in report["tasks"]}) == 10
+    assert report["aggregate"]["passed_tasks"] == 30
+    assert report["aggregate"]["Turns"] == 72
+    assert len({row["workspace"] for row in report["tasks"]}) == 30
     assert {row["repetition"] for row in report["tasks"]} == {0, 1}
 
 
@@ -107,7 +107,7 @@ def test_fixture_missing_task_does_not_crash_runner(tmp_path):
     fixture.write_text("{}", encoding="utf-8")
     report = run(TASKS, tmp_path / "report.json", backend="fake", fixture=fixture)
     assert report["status"] == "failed"
-    assert report["aggregate"]["total_tasks"] == 5
+    assert report["aggregate"]["total_tasks"] == 15
     assert report["aggregate"]["passed_tasks"] == 0
     assert not report["aggregate"]["CrashRate"]
 

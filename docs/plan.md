@@ -104,9 +104,11 @@ assignment says "multi-agent" is how you lose both metrics.
 `bench/runner.py --split-manifest ... --split ...` to keep held-out tasks frozen
 (no reflection, memory retrieval or prompt evolution). Report seeded bootstrap
 intervals and paired same-budget deltas via `bench/stats.py`; a single repeat has
-no estimable interval. The current 5-task pool has one task per family, so it is
-not family-disjoint — extend it to at least three tasks per family before claiming
-a held-out result. This is protocol plumbing, not model-accuracy evidence.
+no estimable interval. The pool was expanded to 15 tasks (3 per family) on
+2026-11-16, so equal-split ratios (1/3, 1/3, 1/3) now yield `family_disjoint=True`
+with a 5/5/5 split. The default 0.6/0.2/0.2 ratios still produce heldout=0 at this
+pool size, so equal ratios must be used explicitly. This is protocol plumbing, not
+model-accuracy evidence.
 
 ## Phase 7 — Test Set freeze (≈ W6)
 

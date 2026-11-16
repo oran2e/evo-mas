@@ -50,7 +50,7 @@ python -m bench.runner --tasks bench/tasks/ --out runs/dev/report.json
 |---|---|
 | P0 endpoint probe | done |
 | P1 harness before agents | implemented locally — offline acceptance results below; remote CI unverified |
-| P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in structured feedback + stagnation telemetry (2026-11-15) and deterministic evaluation-split protocol (2026-11-16); shell/OS-isolation gate still pending |
+| P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in structured feedback + stagnation telemetry (2026-11-15), deterministic evaluation-split protocol (2026-11-16), and 15-task pool (3 per family) enabling family-disjoint splits (2026-11-16); shell/OS-isolation gate still pending |
 | P3 multi-agent + gate | pending |
 | P4 memory & evolution | pending |
 | P5 HITL & robustness | pending |
@@ -116,6 +116,22 @@ Five task families cover information integration, quantity arithmetic, deduplica
 Chinese writing constraints and static code patching. They are **development fixtures**,
 not an independent test set. Fake replies have prewritten outputs and synthetic usage;
 repeating them does not establish generalisation, uncertainty or real API cost.
+
+### Task pool expansion (2026-11-16)
+
+The development pool was extended from 5 to **15 tasks** (3 per family) so that
+`bench/splits.py` can produce a **family-disjoint** manifest with equal-split ratios
+(1/3, 1/3, 1/3). With 3 tasks per family, each family contributes exactly one task
+to each of development, selection and heldout, yielding a 5/5/5 split with
+`family_disjoint=True` and no underpopulated families. The default 0.6/0.2/0.2
+ratios still yield `family_disjoint=False` at this pool size (2/1/0 per family),
+so equal-split ratios must be used explicitly until the pool grows further.
+
+All 15 tasks have scripted fake fixtures. The 12 non-patch tasks pass in 2 calls
+each; the 3 static-code-patch tasks pass in 4 calls each (initial incomplete write,
+plain-text `done`, repair, corrected write). The `--max-repairs 0` replay drops
+exactly the 3 patch tasks (36/45 passed), matching the original 5-task pattern
+scaled to the larger pool.
 
 ### First live baseline (2026-11-13, one pass, not SOTA evidence)
 
@@ -200,22 +216,21 @@ This is plumbing for a future matched-budget experiment, not an accuracy result.
   metrics and paired deltas for two arms under the same budget. A single repeat yields a
   null interval rather than a deceptively tight one.
 
-**Honest data constraint.** The current five-task pool has five distinct families with one
-task each, so it is *not* family-disjoint: a split would leak family types into the held-out
-set. `build_manifest` reports `family_disjoint: false` and lists the underpopulated
-families instead of pretending the constraint is satisfied. A real family-disjoint
-feedback/selection/held-out design needs at least three tasks per family; the pool must be
-extended before any held-out claim is made.
-
-No live request, repeated live baseline, live confidence interval, held-out score,
-multi-agent comparison or evolution experiment was performed here. See
+**Honest data constraint.** The 15-task pool (3 per family) supports a
+family-disjoint split with equal ratios (1/3, 1/3, 1/3): each family contributes
+one task to each split, yielding 5/5/5 with `family_disjoint=True`. The default
+0.6/0.2/0.2 ratios still produce `family_disjoint=False` at this pool size
+(2/1/0 per family, heldout empty), so equal-split ratios must be passed
+explicitly to `build_manifest` until the pool grows further. No live request,
+repeated live baseline, live confidence interval, held-out score, multi-agent
+comparison or evolution experiment was performed here. See
 `runs/phase2/evaluation-protocol.json` for the offline demonstration.
 
 The full P2 gate is **still not passed**: shell/code execution has no OS-level isolation
-backend. Next: extend the task pool until splits are family-disjoint, repeat the live
-baseline with confidence intervals and validate these switches under matched budgets, add
-an OS-isolated execution backend before shell, and only then test conditional multi-agent
-collaboration and GEPA-style reflective optimisation.
+backend. Next: repeat the live baseline with confidence intervals using the now
+family-disjoint 15-task pool, validate structured feedback / stall-limit switches under
+matched budgets, add an OS-isolated execution backend before shell, and only then test
+conditional multi-agent collaboration and GEPA-style reflective optimisation.
 
 ### Research direction (checked 2026-11-13; evolution not implemented yet)
 
@@ -258,3 +273,12 @@ Disabling the one explicit repair produced the expected **12/15**, with three
 This is a regression test of repair wiring, **not a measured model improvement**.
 P1 smoke remained 1/1. Tests now use project-local temporary workspaces and do not
 clean personal/system temp directories. No real model calls, commit/push or remote CI.
+
+### Task pool expansion acceptance — 2026-11-16
+
+440 tests passed, 4 platform skips; lint, strict robustness and whitespace checks passed.
+Fifteen tasks repeated three times: **45/45 fake replays passed**, 108 calls and 12,960
+synthetic tokens. Disabling repair produced the expected **36/45**, with nine
+`predicate_miss` outcomes across the three static-code-patch fixtures. A
+family-disjoint manifest with equal-split ratios (1/3, 1/3, 1/3) yields 5/5/5
+with `family_disjoint=True`. All offline; no real model calls.

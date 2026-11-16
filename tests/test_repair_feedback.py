@@ -253,12 +253,13 @@ def test_runner_exposes_ablation_configuration(tmp_path):
     assert report["status"] == "completed"
     assert report["budget"]["feedback_mode"] == "structured"
     assert report["budget"]["stall_limit"] == 2
-    assert report["aggregate"]["passed_tasks"] == 5
-    assert report["aggregate"]["Turns"] == 12
-    # The scripted patch task contains one plain-text "done" turn with an
-    # unchanged failed-check set. Telemetry records it, but limit 2 does not
-    # abort, so the replay is unchanged. This is a detector, not a fix.
-    assert report["aggregate"]["StallEvents"] == 1
+    assert report["aggregate"]["passed_tasks"] == 15
+    assert report["aggregate"]["Turns"] == 36
+    # The scripted patch tasks (05, 14, 15) each contain one plain-text "done"
+    # turn with an unchanged failed-check set. Telemetry records 3 stall events,
+    # but limit 2 does not abort, so the replay is unchanged. This is a
+    # detector, not a fix.
+    assert report["aggregate"]["StallEvents"] == 3
     assert report["aggregate"]["StalledTasks"] == 0
     assert all(row["feedback_mode"] == "structured" for row in report["tasks"])
 
@@ -275,11 +276,11 @@ def test_runner_default_configuration_matches_recorded_replay(tmp_path):
         "max_repairs": 1, "max_output_tokens": 1024,
         "feedback_mode": "plain", "stall_limit": 0,
     }
-    assert report["aggregate"]["Turns"] == 12
-    assert report["aggregate"]["Tokens"] == 1440
+    assert report["aggregate"]["Turns"] == 36
+    assert report["aggregate"]["Tokens"] == 4320
     # Passive telemetry also runs in plain mode; it changes no transcript or
     # termination decision, so the recorded baseline remains reproducible.
-    assert report["aggregate"]["StallEvents"] == 1
+    assert report["aggregate"]["StallEvents"] == 3
     assert report["aggregate"]["RepeatedWrites"] == 0
     assert report["aggregate"]["StalledTasks"] == 0
 

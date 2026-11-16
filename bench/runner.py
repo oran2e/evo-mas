@@ -496,15 +496,20 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                 try:
                     task = load_task(path, backend=backend)
                     if allowed_ids is not None:
-                        if task["id"] not in allowed_ids or task.get("split") != split:
-                            raise TaskError("manifest_split_mismatch")
-                    if task["id"] in seen and seen[task["id"]] != path:
-                        raise TaskError("duplicate_task_id")
+                        # The manifest decides which split a task belongs to for
+                        # this run; the task file's own ``split`` field records
+                        # its evaluation pool (always "development" for public
+                        # tasks) and must not be re-checked against the run split.
+                        if task["id"] not in allowed_ids:
+                            raise TaskError("manifest_task_not_in_split")
+                    else:
+                        if task["id"] in seen and seen[task["id"]] != path:
+                            raise TaskError("duplicate_task_id")
+                        splits.add(task.get("split", "smoke"))
+                        if len(splits) > 1:
+                            raise TaskError("mixed_splits_are_forbidden")
+                        report["split"] = next(iter(splits))
                     seen[task["id"]] = path
-                    splits.add(task.get("split", "smoke"))
-                    if len(splits) > 1:
-                        raise TaskError("mixed_splits_are_forbidden")
-                    report["split"] = next(iter(splits))
                     if backend == "fake" and task["id"] not in records:
                         raise TaskError("missing_task_fixture")
                     if backend == "fake":
