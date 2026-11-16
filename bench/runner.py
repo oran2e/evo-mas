@@ -230,6 +230,42 @@ def execute_agent(task: dict[str, Any], workspace: Path, options: dict[str, Any]
     budget = Budget(options["max_calls"], options["max_tokens"], options["seconds"])
     tools = FileTools(workspace, writable_paths=(task["artifact"],))
     grader = FileTools(workspace, max_output=1_000_000)
+
+    if options.get("multi_agent"):
+        from mas.orchestrator import run_orchestrated
+        orch_result = run_orchestrated(
+            task["goal"], task["artifact"], sorted(task.get("inputs", {})),
+            llm, tools, budget, lambda: verify(task, grader),
+            max_turns=options["max_turns"], max_repairs=options["max_repairs"],
+            max_output_tokens=options["max_output_tokens"], progress=progress,
+        )
+        return {
+            "passed": orch_result.passed,
+            "failure_class": orch_result.failure_class,
+            "crashed": False,
+            "elapsed_s": orch_result.elapsed_s,
+            "calls": orch_result.total_calls,
+            "tokens": budget.total_tokens,
+            "prompt_tokens": budget.prompt_tokens,
+            "completion_tokens": budget.completion_tokens,
+            "known_tokens": budget.total_tokens,
+            "usage_complete": True,
+            "turn": orch_result.subtask_count,
+            "trace": orch_result.trace,
+            "predicates": [],
+            "repairs": 0,
+            "transcript": [],
+            "feedback_mode": options.get("feedback_mode", "plain"),
+            "stall_limit": options.get("stall_limit", 0),
+            "stall_events": 0,
+            "repeated_writes": 0,
+            "diagnostics": {},
+            "topology": orch_result.topology,
+            "subtask_count": orch_result.subtask_count,
+            "routing_reason": orch_result.routing_reason,
+            "subtask_results": orch_result.subtask_results,
+        }
+
     return run_agent(task["goal"], task["artifact"], sorted(task.get("inputs", {})),
                      llm, tools, budget, lambda: verify(task, grader),
                      max_turns=options["max_turns"], max_repairs=options["max_repairs"],
@@ -377,7 +413,7 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         max_calls: int = 8, max_tokens: int = 32_000, max_repairs: int = 1,
         max_output_tokens: int = 1024, feedback_mode: str = "plain",
         stall_limit: int = 0, split_manifest: Path | None = None,
-        split: str | None = None) -> dict[str, Any]:
+        split: str | None = None, multi_agent: bool = False) -> dict[str, Any]:
     started = time.monotonic()
     deadline = started
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -396,7 +432,8 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                         ("synthetic_fixture" if backend == "fake" else "none"),
         "budget": {"max_turns": max_turns, "max_calls": max_calls, "max_tokens": max_tokens,
                    "max_repairs": max_repairs, "max_output_tokens": max_output_tokens,
-                   "feedback_mode": feedback_mode, "stall_limit": stall_limit},
+                   "feedback_mode": feedback_mode, "stall_limit": stall_limit,
+                   "multi_agent": multi_agent},
         "tasks": [], "errors": [], "status": "running",
     }
     checkpoint(out, report)
@@ -417,6 +454,10 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
             raise TaskError("invalid_feedback_mode")
         if type(stall_limit) is not int or not 0 <= stall_limit <= 8:
             raise TaskError("invalid_stall_limit")
+        if not isinstance(multi_agent, bool):
+            raise TaskError("invalid_multi_agent")
+        if multi_agent and backend == "stub":
+            raise TaskError("multi_agent_requires_fake_or_live")
 
         # Evaluation protocol: opt-in. Without a manifest the runner is unchanged.
         allowed_ids: set[str] | None = None
@@ -529,6 +570,7 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                                "max_tokens": max_tokens, "max_repairs": max_repairs,
                                "max_output_tokens": max_output_tokens,
                                "feedback_mode": feedback_mode, "stall_limit": stall_limit,
+                               "multi_agent": multi_agent,
                                "seconds": min(task.get("seconds", 5), max(0, remaining))}
                     if remaining <= 0:
                         row = failed_row(task["id"], "run_deadline")
@@ -578,13 +620,18 @@ def main() -> int:
                              "restricts the run to one split and records a frozen-set notice")
     parser.add_argument("--split", choices=("development", "selection", "heldout"),
                         help="split to run; requires --split-manifest")
+    parser.add_argument("--multi-agent", action="store_true",
+                        help="opt-in multi-agent orchestrator: routes to single-agent by "
+                             "default, decomposes and delegates only for parallel goals; "
+                             "requires fake or live backend")
     args = parser.parse_args()
     report = run(args.tasks, args.out, args.run_seconds, backend=args.backend,
                  fixture=args.fixture, allow_live=args.allow_live, env_file=args.env_file,
                  repeats=args.repeats, max_turns=args.max_turns, max_calls=args.max_calls,
                  max_tokens=args.max_tokens, max_repairs=args.max_repairs,
                  feedback_mode=args.feedback_mode, stall_limit=args.stall_limit,
-                 split_manifest=args.split_manifest, split=args.split)
+                 split_manifest=args.split_manifest, split=args.split,
+                 multi_agent=args.multi_agent)
     metrics = report["aggregate"]
     print(f"{metrics['passed_tasks']}/{metrics['total_tasks']} passed ({args.backend}); {args.out}")
     return 0 if report["status"] == "completed" else 1

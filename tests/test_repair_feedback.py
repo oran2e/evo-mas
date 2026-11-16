@@ -275,6 +275,7 @@ def test_runner_default_configuration_matches_recorded_replay(tmp_path):
         "max_turns": 8, "max_calls": 8, "max_tokens": 32000,
         "max_repairs": 1, "max_output_tokens": 1024,
         "feedback_mode": "plain", "stall_limit": 0,
+        "multi_agent": False,
     }
     assert report["aggregate"]["Turns"] == 36
     assert report["aggregate"]["Tokens"] == 4320

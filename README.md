@@ -51,7 +51,7 @@ python -m bench.runner --tasks bench/tasks/ --out runs/dev/report.json
 | P0 endpoint probe | done |
 | P1 harness before agents | implemented locally — offline acceptance results below; remote CI unverified |
 | P2 single-agent slice | text-only tool loop and first live five-task baseline (2/5 under strict predicates); opt-in structured feedback + stagnation telemetry (2026-11-15), deterministic evaluation-split protocol (2026-11-16), and 15-task pool (3 per family) enabling family-disjoint splits (2026-11-16); shell/OS-isolation gate still pending |
-| P3 multi-agent + gate | pending |
+| P3 multi-agent + gate | orchestrator implemented (routing + bounded Contract-Net), opt-in `--multi-agent` flag; live comparison gate not yet passed |
 | P4 memory & evolution | pending |
 | P5 HITL & robustness | pending |
 | P6 self-benchmark | pending |
@@ -229,8 +229,37 @@ comparison or evolution experiment was performed here. See
 The full P2 gate is **still not passed**: shell/code execution has no OS-level isolation
 backend. Next: repeat the live baseline with confidence intervals using the now
 family-disjoint 15-task pool, validate structured feedback / stall-limit switches under
-matched budgets, add an OS-isolated execution backend before shell, and only then test
-conditional multi-agent collaboration and GEPA-style reflective optimisation.
+matched budgets, add an OS-isolated execution backend before shell, then run the
+multi-agent gate (TCR_multi >= TCR_base, Time_multi < Time_base) using the opt-in
+`--multi-agent` orchestrator, and only then test GEPA-style reflective optimisation.
+
+### Multi-agent orchestrator (2026-11-16)
+
+`mas/orchestrator.py` implements the control plane from `architecture.md` §5:
+
+1. **Route first** — single-agent by default; fan-out only when the goal references
+   genuine parallelism (分别 / 各自 / 同时 / 两条 / 两个文件 / 两个产物). The common
+   character ``并`` is deliberately excluded because it appears in sequential goals
+   like ``计算...并将结果写入`` far more often than in parallel instructions.
+2. **Decompose** — one structured-output LLM call producing subtasks with
+   ``done_when`` predicates; subtasks lacking predicates or content checks are rejected.
+3. **Bounded Contract-Net** — announce → bid → award → report, with hard caps
+   (MAX_DEPTH=2, MAX_SUBTASKS=12, MAX_ROUNDS=3, BID_FLOOR=0.3).
+
+The orchestrator is **opt-in**: `python -m bench.runner --multi-agent --backend fake`.
+Without the flag, the runner delegates to ``run_agent`` exactly as before. Single-agent
+tasks (the default routing) pass through unchanged; fan-out tasks require decompose/bid
+fixture replies not present in the current development fixture.
+
+All LLM interactions share one ``Budget``, ensuring matched-budget comparisons. The
+entire flow is testable offline with ``FakeLLM`` — 52 unit tests cover routing,
+decomposition validation, bidding, award, single-agent delegation, fan-out end-to-end,
+error paths, and bounded caps.
+
+**Honest boundary**: the orchestrator's fan-out path is plumbing only until a live
+model comparison demonstrates TCR_multi >= TCR_base and Time_multi < Time_base. The
+fake replay proves the control flow works; it does not constitute evidence of
+multi-agent superiority.
 
 ### Research direction (checked 2026-11-13; evolution not implemented yet)
 

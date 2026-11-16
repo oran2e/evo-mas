@@ -59,11 +59,13 @@ baseline you cannot tell a prompt improvement from luck.
 
 ## Phase 3 — Multi-agent, and the honest test (Day 6–9)
 
-- `decompose()` via structured output into the §4 Task model; reject subtasks lacking `done_when`
-- bidding (short prompt, one call per worker), award, hard caps (depth 2 / 12 subtasks / 3 rounds)
-- termination = no open task **and** all predicates evaluated; never a self-report
+- ✅ `mas/orchestrator.py`: routing (single by default, fan_out for parallel markers),
+  decompose via structured output, bounded Contract-Net (depth 2 / 12 subtasks / 3 rounds)
+- ✅ opt-in `--multi-agent` runner flag; single-agent baseline unchanged
+- ✅ 52 unit tests (routing, decompose validation, bidding, award, fan-out e2e, error paths)
+- ⬜ Live gate: `TCR_multi >= TCR_base` **and** `Time_multi < Time_base` on the 15-task pool
 
-**Gate:** `TCR_multi >= TCR_base` **and** `Time_multi < Time_base` on the same 5 tasks.
+**Gate:** `TCR_multi >= TCR_base` **and** `Time_multi < Time_base` on the same 15 tasks.
 If it fails, do **not** ship multi-agent by default — ship the router from F2 that falls back
 to single, and write that finding into the report. Shipping a worse architecture because the
 assignment says "multi-agent" is how you lose both metrics.
