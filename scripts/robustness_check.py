@@ -65,7 +65,7 @@ RULES = (
 
 
 def git(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)  # noqa: robustness
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, timeout=10)
 
 
 def python_files() -> List[pathlib.Path]:
@@ -107,7 +107,9 @@ def scan_hygiene() -> Tuple[Findings, int]:
         found.append(("H3", "MEDIUM", "runs/ should be gitignored", ".gitignore"))
 
     tracked = [p for p in git("ls-files", "-z").stdout.split("\0") if p]
-    for rel in tracked:
+    # Include new source before staging, but respect ignores (.env, runs, .venv).
+    candidates = set(tracked) | set(git("ls-files", "--others", "--exclude-standard", "-z").stdout.split("\0"))
+    for rel in sorted(candidates - {""}):
         if rel in SKIP_SECRET_FILES:
             continue
         path = ROOT / rel

@@ -39,29 +39,57 @@ jobs:
       - name: Secret & robustness gate
         run: python scripts/robustness_check.py
 
-      - name: Lint (activates as soon as application code exists)
-        run: |
-          if find mas bench -name '*.py' -print -quit | grep -q .; then
-            ruff check --select E4,E7,E9,F --line-length 100 mas bench scripts
-          else
-            echo "::notice::No application code yet (Phase 1) — lint skipped"
-          fi
+      - name: Lint
+        run: ruff check --select E4,E7,E9,F --line-length 100 mas bench scripts tests
 
-      - name: Unit tests
-        run: |
-          if ls tests/test_*.py >/dev/null 2>&1; then
-            pytest -q
-          else
-            echo "::notice::No tests yet — skipped"
-          fi
+      - name: Offline unit tests
+        run: python -m pytest -q
 
-      - name: Benchmark smoke test
+      - name: Benchmark smoke test (stub, not model accuracy)
+        run: python -m bench.runner --tasks bench/tasks/ --out runs/ci/report.json
+
+      - name: Single-agent offline task-pool replay (not model accuracy)
+        run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --out runs/ci/baseline-fake.json
+
+      # Opt-in ablation path: structured feedback + stagnation abort must also
+      # work on a clean checkout. Scripted replies cannot measure model gains.
+      - name: Structured-feedback ablation replay (plumbing only)
+        run: python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --feedback-mode structured --stall-limit 2 --out runs/ci/ablation-fake.json
+
+      - name: 多 agent 专用 fan-out CLI smoke（fake，仅验证控制流）
+        run: python -m bench.runner --backend fake --multi-agent --tasks bench/tasks/orchestrator --fixture bench/fixtures/orchestrator.json --out runs/ci/fanout-fake.json --max-calls 16 --feedback-mode structured --stall-limit 2
+
+      # 等比划分是 task-ID-disjoint within-family stratified；每个 split 共享全部 5 个 family。
+      # 公开开发任务重新分配不构成独立 holdout；模板互斥未验证。
+      - name: Evaluation protocol smoke (plumbing only)
         run: |
-          if [ -f bench/runner.py ]; then
-            python -m bench.runner --tasks bench/tasks/ --out runs/ci/report.json
-          else
-            echo "::notice::bench/runner.py not built yet (Phase 1) — skipped"
-          fi
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          from bench.runner import read_task_object
+          from bench.splits import build_manifest, validate_manifest
+
+          tasks = []
+          for path in sorted(Path("bench/tasks/development").glob("*.md")):
+              task = read_task_object(path)
+              tasks.append({"id": task["id"], "family": task["family"],
+                            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
+          m = validate_manifest(build_manifest(tasks, seed=20261116, ratios=(1/3, 1/3, 1/3)))
+          assert m["schema_version"] == 2
+          assert m["strategy"] == "within_family_stratified"
+          assert m["task_disjoint"] is True
+          assert m["family_disjoint"] is False
+          assert m["template_disjoint"] is None
+          assert m["counts"] == {"development": 5, "selection": 5, "heldout": 5}
+          assert m["all_splits_nonempty"] is True
+          assert len(m["family_coverage"]) == 5
+          assert all(row == {"development": 1, "selection": 1, "heldout": 1}
+                     for row in m["family_coverage"].values())
+          Path("runs/ci").mkdir(parents=True, exist_ok=True)
+          Path("runs/ci/manifest.json").write_text(json.dumps(m), encoding="utf-8")
+          PY
+          python -m bench.runner --backend fake --tasks bench/tasks/development --fixture bench/fixtures/development.json --split-manifest runs/ci/manifest.json --split development --out runs/ci/protocol-fake.json
 
       # runs/ is gitignored, so CI is the only place metrics evidence survives.
       - name: Upload metrics evidence
@@ -69,7 +97,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ci-report-${{ github.sha }}
-          path: runs/ci/report.json
+          path: runs/ci/*.json
           if-no-files-found: ignore
           retention-days: 90
 

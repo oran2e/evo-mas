@@ -1,0 +1,49 @@
+{
+  "orchestrator_01_fanout": [
+    {
+      "content": null,
+      "tool_calls": [{"id": "decompose_1", "name": "decompose", "arguments": "{\"subtasks\":[{\"goal\":\"读取 source.txt 并整理条目笔记。\",\"artifact\":\"notes.md\",\"inputs\":[\"source.txt\"],\"done_when\":[{\"kind\":\"no_conflict_marker\",\"path\":\"notes.md\"}]},{\"goal\":\"统计 source.txt 的非空行数，在 report.md 中以 items: 数量 的格式记录。\",\"artifact\":\"report.md\",\"inputs\":[\"source.txt\"],\"done_when\":[{\"kind\":\"no_conflict_marker\",\"path\":\"report.md\"}]}]}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "bid_1", "name": "bid", "arguments": "{\"score\":0.8,\"rationale\":\"可以整理条目\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "bid_2", "name": "bid", "arguments": "{\"score\":0.6,\"rationale\":\"可以整理条目\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "read_1", "name": "fs_read", "arguments": "{\"path\":\"source.txt\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "write_1", "name": "fs_write", "arguments": "{\"path\":\"notes.md\",\"content\":\"alpha, beta\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "bid_3", "name": "bid", "arguments": "{\"score\":0.8,\"rationale\":\"可以统计行数\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "bid_4", "name": "bid", "arguments": "{\"score\":0.6,\"rationale\":\"可以统计行数\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "read_2", "name": "fs_read", "arguments": "{\"path\":\"source.txt\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    },
+    {
+      "content": null,
+      "tool_calls": [{"id": "write_2", "name": "fs_write", "arguments": "{\"path\":\"report.md\",\"content\":\"items: 2\"}"}],
+      "prompt_tokens": 100, "completion_tokens": 20
+    }
+  ]
+}
