@@ -145,6 +145,28 @@ manifest validation does not replay the seed/ratio allocation algorithm; custom
 verifiers remain a caller trust boundary; filesystem restrictions are not OS isolation.
 Merge still requires fresh CI for the submitted HEAD, followed by main verification.
 
+## 2026-11-19 main baseline and execution-gate status
+
+PR #1 merged after fresh CI on `b11bb54` (run 44486637812). Main `edf2508`
+passed a fresh local 687-test run and its own CI (44487479242).
+The real plain single-agent baseline on that frozen main used 15 public development
+tasks, three repetitions, 8 calls/turns and 32,000 tokens per task. It completed
+19/45 checks (42.22%), 231 calls, 485,621 provider-reported tokens, zero crashes,
+and 636.43 seconds overall. Failure counts: 12 predicate misses, 5 budget limits,
+9 turn limits. This is a development baseline, not independent holdout evidence.
+Source: local `runs/review-20261119/baseline-live-main-configured.json`.
+
+The follow-up branch adds `mas/approval.py` and `mas/execution.py`: host-only,
+one-attempt approvals bind exact argv, image digest, task identity, resource limits
+and input bytes. Docker runs with no network, non-root, read-only root/input mount,
+capabilities removed, bounded output and explicit cleanup. No Agent tool is exposed,
+no writable workspace or artifact recovery is provided, and no host fallback exists.
+Offline validation: 798 tests, scoped Ruff and strict robustness gate passed;
+independent source review found no confirmed blocker within this limited boundary.
+**Actual Docker isolation acceptance is BLOCKED: the local daemon is unavailable.**
+Do not enable execution or advance the multi-agent/memory gates on mock tests alone.
+Memory remains unimplemented; multi-agent remains opt-in and serial.
+
 ## Standing rules
 
 - Two people, broad shared ownership — no fine-grained directory split. Only avoid editing the
