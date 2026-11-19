@@ -8,6 +8,7 @@ No shell/untrusted code executes. Replays measure plumbing, not model accuracy.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 import math
@@ -18,6 +19,7 @@ import sys
 import threading
 import time
 import uuid
+from dataclasses import asdict
 from datetime import datetime, timezone
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -233,38 +235,35 @@ def execute_agent(task: dict[str, Any], workspace: Path, options: dict[str, Any]
 
     if options.get("multi_agent"):
         from mas.orchestrator import run_orchestrated
+        telemetry: dict[str, Any] = {}
+
+        def orchestrator_progress(state: dict[str, Any]) -> None:
+            nonlocal telemetry
+            telemetry = copy.deepcopy(state)
+            if progress is not None:
+                progress(state)
+
         orch_result = run_orchestrated(
             task["goal"], task["artifact"], sorted(task.get("inputs", {})),
             llm, tools, budget, lambda: verify(task, grader),
             max_turns=options["max_turns"], max_repairs=options["max_repairs"],
-            max_output_tokens=options["max_output_tokens"], progress=progress,
+            max_output_tokens=options["max_output_tokens"], progress=orchestrator_progress,
+            feedback_mode=options.get("feedback_mode", "plain"),
+            stall_limit=options.get("stall_limit", 0),
         )
-        return {
-            "passed": orch_result.passed,
-            "failure_class": orch_result.failure_class,
-            "crashed": False,
-            "elapsed_s": orch_result.elapsed_s,
-            "calls": orch_result.total_calls,
-            "tokens": budget.total_tokens,
-            "prompt_tokens": budget.prompt_tokens,
-            "completion_tokens": budget.completion_tokens,
-            "known_tokens": budget.total_tokens,
-            "usage_complete": True,
-            "turn": orch_result.subtask_count,
-            "trace": orch_result.trace,
-            "predicates": [],
-            "repairs": 0,
-            "transcript": [],
-            "feedback_mode": options.get("feedback_mode", "plain"),
-            "stall_limit": options.get("stall_limit", 0),
-            "stall_events": 0,
-            "repeated_writes": 0,
-            "diagnostics": {},
-            "topology": orch_result.topology,
-            "subtask_count": orch_result.subtask_count,
-            "routing_reason": orch_result.routing_reason,
-            "subtask_results": orch_result.subtask_results,
-        }
+        # 最终结果优先；尚未暴露在结果对象中的遥测保留最后一次进度快照。
+        final = asdict(orch_result)
+        final_telemetry = final.pop("telemetry", {})
+        result = {**telemetry, **final_telemetry, **final}
+        result["calls"] = orch_result.total_calls
+        result.setdefault("known_tokens", budget.total_tokens)
+        result.setdefault("prompt_tokens", budget.prompt_tokens)
+        result.setdefault("completion_tokens", budget.completion_tokens)
+        result.setdefault("usage_complete", False)
+        result.setdefault("tokens", None)
+        if not result["usage_complete"]:
+            result["tokens"] = None
+        return result
 
     return run_agent(task["goal"], task["artifact"], sorted(task.get("inputs", {})),
                      llm, tools, budget, lambda: verify(task, grader),
@@ -479,7 +478,13 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
             allowed_ids = split_ids(manifest, split)
             if not allowed_ids:
                 raise TaskError("empty_split")
+            report["split"] = split
             report["evaluation_protocol"] = {
+                **{key: manifest[key] for key in (
+                    "schema_version", "strategy", "task_disjoint", "template_disjoint",
+                    "family_overlap", "all_splits_nonempty", "empty_splits",
+                    "counts", "family_coverage", "warnings",
+                )},
                 "manifest_sha256": manifest["digest"],
                 "manifest_name": split_manifest.name,
                 "seed": manifest["seed"],
@@ -488,6 +493,10 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                 "family_disjoint": manifest.get("family_disjoint", False),
                 "underpopulated_families": manifest.get("underpopulated_families", []),
                 "heldout_locked": split == "heldout",
+                "heldout_lock_notice": (
+                    "Policy label only; not a technical leakage-prevention guarantee. "
+                    "Public development/selection tasks are not an independent holdout."
+                ),
             }
             if split == "heldout":
                 report["notice"] = (
@@ -501,21 +510,34 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                 raise TaskError("fake_fixture_required")
             records = load_fixture(fixture)
             report["fixture_sha256"] = hashlib.sha256(fixture.read_bytes()).hexdigest()
-        if backend == "live":
-            if not allow_live:
-                raise TaskError("live_requires_explicit_allow_live")
-            # Validate without constructing a network client or logging credentials.
-            live_config = Config.from_env(env_file)
-            report["model"] = live_config.model
+        if backend == "live" and not allow_live:
+            raise TaskError("live_requires_explicit_allow_live")
         if not tasks_dir.is_dir():
             raise TaskError("tasks_directory_missing")
         files = sorted(tasks_dir.glob("*.md"))
         if allowed_ids is not None:
             selected: list[Path] = []
             matched_ids: set[str] = set()
+            pool_ids: set[str] = set()
+            entries = {entry["id"]: entry for entry in manifest["tasks"]}
             for path in files:
-                contract_id = read_task_object(path).get("id")
+                contract = read_task_object(path)
+                contract_id = contract.get("id")
+                if not isinstance(contract_id, str) or not contract_id:
+                    raise TaskError("invalid_id")
+                if contract_id in pool_ids:
+                    raise TaskError("duplicate_task_id")
+                pool_ids.add(contract_id)
+                entry = entries.get(contract_id)
+                if entry is not None:
+                    if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+                        raise TaskError("manifest_task_sha256_mismatch")
+                    if contract.get("family") != entry["family"]:
+                        raise TaskError("manifest_task_family_mismatch")
                 if contract_id in allowed_ids:
+                    if (backend == "live" and split == "heldout"
+                            and contract.get("split") != "heldout"):
+                        raise TaskError("public_pool_cannot_be_live_heldout")
                     selected.append(path)
                     matched_ids.add(contract_id)
             missing = allowed_ids - matched_ids
@@ -524,6 +546,10 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
             files = selected
         if not 1 <= len(files) <= MAX_TASKS:
             raise TaskError("invalid_task_count")
+        if backend == "live":
+            # 完整校验任务绑定与来源后才读取 live 配置。
+            live_config = Config.from_env(env_file)
+            report["model"] = live_config.model
         seen: dict[str, Path] = {}
         splits: set[str] = set()
         for index, path in enumerate(files):
@@ -537,12 +563,15 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
                 try:
                     task = load_task(path, backend=backend)
                     if allowed_ids is not None:
-                        # The manifest decides which split a task belongs to for
-                        # this run; the task file's own ``split`` field records
-                        # its evaluation pool (always "development" for public
-                        # tasks) and must not be re-checked against the run split.
                         if task["id"] not in allowed_ids:
                             raise TaskError("manifest_task_not_in_split")
+                        entry = entries[task["id"]]
+                        if hashlib.sha256(path.read_bytes()).hexdigest() != entry["sha256"]:
+                            raise TaskError("manifest_task_sha256_mismatch")
+                        if task.get("family") != entry["family"]:
+                            raise TaskError("manifest_task_family_mismatch")
+                        if backend == "live" and split == "heldout" and task["split"] != "heldout":
+                            raise TaskError("public_pool_cannot_be_live_heldout")
                     else:
                         if task["id"] in seen and seen[task["id"]] != path:
                             raise TaskError("duplicate_task_id")

@@ -18,14 +18,23 @@ from __future__ import annotations
 
 import copy
 import json
+import tempfile
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from mas.agent import run_agent
-from mas.llm import Budget, BudgetExceeded, LLMError, Reply
-from mas.tools.fs import FileTools
+from mas.llm import (
+    Budget,
+    BudgetExceeded,
+    LLMError,
+    Reply,
+    ToolCall,
+    estimate_prompt_tokens,
+)
+from mas.tools.fs import _WINDOWS_RESERVED_NAMES, FileTools
 
 # ── Bounded caps (architecture.md §5) ────────────────────────────────────────
 MAX_DEPTH = 2
@@ -147,15 +156,71 @@ class DecomposeError(ValueError):
     """Invalid decomposition output."""
 
 
+class _SafetyError(ValueError):
+    pass
+
+
+class _VerifierError(ValueError):
+    pass
+
+
+def _safe_path(value: Any) -> str:
+    if (
+        not isinstance(value, str) or not 1 <= len(value) <= 512
+        or "\\" in value or PureWindowsPath(value).drive or value.startswith("/")
+        or any(
+            part in {"", ".", ".."} or part.endswith((" ", "."))
+            or part.split(".", 1)[0].strip().upper() in _WINDOWS_RESERVED_NAMES
+            or any(c in ':<>"|?*' or ord(c) < 32 or ord(c) == 127 for c in part)
+            for part in value.split("/")
+        )
+    ):
+        raise DecomposeError("path must be a canonical safe relative filename")
+    return value
+
+
+def _object_arguments(reply: Reply, name: str, error_type: type[ValueError]) -> dict:
+    def object_pairs(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate key")
+            result[key] = value
+        return result
+
+    def invalid_constant(value):
+        raise ValueError("non-finite JSON number")
+
+    if (
+        not isinstance(reply, Reply) or len(reply.tool_calls) != 1
+        or not isinstance(reply.tool_calls[0], ToolCall)
+        or reply.tool_calls[0].name != name
+    ):
+        raise error_type(f"expected exactly one {name} call")
+    arguments = reply.tool_calls[0].arguments
+    if not isinstance(arguments, str) or len(arguments) > 128_000:
+        raise error_type("arguments must be bounded JSON text")
+    try:
+        args = json.loads(arguments, object_pairs_hook=object_pairs,
+                          parse_constant=invalid_constant)
+    except (ValueError, TypeError, RecursionError):
+        raise error_type("arguments are not valid JSON") from None
+    if not isinstance(args, dict):
+        raise error_type("arguments must be a JSON object")
+    return args
+
+
 def _validate_predicate(predicate: Any) -> dict[str, Any]:
     if not isinstance(predicate, dict):
         raise DecomposeError("predicate must be an object")
     kind = predicate.get("kind")
-    if kind not in {"file_exists", "file_contains", "no_conflict_marker"}:
+    if not isinstance(kind, str) or kind not in {
+        "file_exists", "file_contains", "no_conflict_marker",
+    }:
         raise DecomposeError(f"unsupported predicate kind: {kind}")
     if not isinstance(predicate.get("path"), str) or not predicate["path"]:
         raise DecomposeError("predicate path required")
-    result = {"kind": kind, "path": predicate["path"]}
+    result = {"kind": kind, "path": _safe_path(predicate["path"])}
     if kind == "file_contains":
         text = predicate.get("text")
         if not isinstance(text, str) or not text.strip():
@@ -181,7 +246,15 @@ def _validate_subtask(raw: Any, *, depth: int = 1) -> Subtask:
         raise DecomposeError("subtask inputs must be a list of strings")
     if not isinstance(done_when, list) or not done_when:
         raise DecomposeError("subtask must have at least one done_when predicate")
+    artifact = _safe_path(artifact)
+    inputs = [_safe_path(path) for path in inputs]
+    if len(inputs) > 64 or len(done_when) > 63 or len(goal) > 8000:
+        raise DecomposeError("subtask fields exceed limits")
+    if Path(artifact).suffix.lower() not in {".md", ".txt"}:
+        raise DecomposeError("artifact must be a writable text file")
     predicates = [_validate_predicate(p) for p in done_when]
+    if any(p["path"] not in {artifact, *inputs} for p in predicates):
+        raise DecomposeError("predicate path is not declared by the subtask")
     # Content predicate required (architecture.md A1).
     has_content = any(
         p["kind"] in {"file_contains", "no_conflict_marker"} and p["path"] == artifact
@@ -197,21 +270,24 @@ def _validate_subtask(raw: Any, *, depth: int = 1) -> Subtask:
 
 def parse_decomposition(reply: Reply, *, depth: int = 1) -> list[Subtask]:
     """Extract and validate subtasks from a decompose LLM reply."""
-    if not reply.tool_calls:
-        raise DecomposeError("decompose reply has no tool calls")
-    call = reply.tool_calls[0]
-    if call.name != "decompose":
-        raise DecomposeError(f"expected decompose call, got {call.name}")
-    try:
-        args = json.loads(call.arguments)
-    except (ValueError, TypeError):
-        raise DecomposeError("decompose arguments are not valid JSON") from None
+    args = _object_arguments(reply, "decompose", DecomposeError)
+    if type(depth) is not int or not 1 <= depth <= MAX_DEPTH:
+        raise DecomposeError("invalid subtask depth")
     raw_subtasks = args.get("subtasks")
     if not isinstance(raw_subtasks, list) or not raw_subtasks:
         raise DecomposeError("decompose must produce at least one subtask")
     if len(raw_subtasks) > MAX_SUBTASKS:
         raise DecomposeError(f"decompose produced too many subtasks (>{MAX_SUBTASKS})")
-    return [_validate_subtask(s, depth=depth) for s in raw_subtasks]
+    subtasks = [_validate_subtask(s, depth=depth) for s in raw_subtasks]
+    artifacts = [s.artifact.casefold() for s in subtasks]
+    input_paths = {path.casefold() for s in subtasks for path in s.inputs}
+    if len(set(artifacts)) != len(artifacts) or set(artifacts) & input_paths:
+        raise DecomposeError("duplicate artifacts or dependent subtasks")
+    paths = set(artifacts) | input_paths
+    if any(parent.as_posix() in paths for path in paths
+           for parent in Path(path).parents if parent != Path(".")):
+        raise DecomposeError("file and directory paths collide")
+    return subtasks
 
 
 # ── Bidding ──────────────────────────────────────────────────────────────────
@@ -230,20 +306,12 @@ class BidError(ValueError):
 
 def parse_bid(reply: Reply, worker_id: str) -> Bid:
     """Extract and validate a bid from an LLM reply."""
-    if not reply.tool_calls:
-        raise BidError("bid reply has no tool calls")
-    call = reply.tool_calls[0]
-    if call.name != "bid":
-        raise BidError(f"expected bid call, got {call.name}")
-    try:
-        args = json.loads(call.arguments)
-    except (ValueError, TypeError):
-        raise BidError("bid arguments are not valid JSON") from None
+    args = _object_arguments(reply, "bid", BidError)
     score = args.get("score")
     rationale = args.get("rationale")
     if not isinstance(score, (int, float)) or isinstance(score, bool):
         raise BidError("bid score must be a number")
-    if not 0.0 <= float(score) <= 1.0:
+    if not 0.0 <= score <= 1.0:
         raise BidError("bid score must be in [0, 1]")
     if not isinstance(rationale, str) or not rationale.strip():
         raise BidError("bid rationale must be a non-empty string")
@@ -275,6 +343,22 @@ class OrchestratorResult:
     total_calls: int = 0
     elapsed_s: float = 0.0
     trace: list[dict[str, Any]] = field(default_factory=list)
+    crashed: bool = False
+    # runner 应先展开 telemetry，再以编排器顶层字段覆盖同名元数据。
+    telemetry: dict[str, Any] = field(default_factory=dict)
+
+
+def _bounded_transcript(messages: list[dict]) -> list[dict]:
+    """仅保留当前阶段最近的消息，限制消息数及序列化字节数。"""
+    bounded = []
+    remaining = 128_000 - 2
+    for message in reversed(messages[-128:]):
+        size = len(json.dumps(message, ensure_ascii=False).encode("utf-8")) + 2
+        if size > remaining:
+            break
+        bounded.append(copy.deepcopy(message))
+        remaining -= size
+    return list(reversed(bounded))
 
 
 def run_orchestrated(
@@ -294,6 +378,8 @@ def run_orchestrated(
     worker_ids: Sequence[str] = ("worker_a", "worker_b"),
     routing: RoutingDecision | None = None,
     progress: Callable[[dict], None] | None = None,
+    feedback_mode: str = "plain",
+    stall_limit: int = 0,
 ) -> OrchestratorResult:
     """Run a task through the orchestrator with routing and bounded delegation.
 
@@ -305,7 +391,12 @@ def run_orchestrated(
     workers). This ensures matched-budget comparisons: a multi-agent run cannot
     silently use more tokens than a single-agent run.
     """
+    if feedback_mode not in ("plain", "structured"):
+        raise ValueError("feedback_mode must be plain or structured")
+    if type(stall_limit) is not int or not 0 <= stall_limit <= 8:
+        raise ValueError("stall_limit must be an integer in [0, 8]")
     started = time.monotonic()
+    initial_calls = budget.calls
     decision = routing or route(goal, has_inputs=bool(inputs))
 
     if decision.topology == "single":
@@ -313,6 +404,7 @@ def run_orchestrated(
             goal, artifact, inputs, llm, tools, budget, verifier,
             max_turns=max_turns, max_repairs=max_repairs,
             max_output_tokens=max_output_tokens, progress=progress,
+            feedback_mode=feedback_mode, stall_limit=stall_limit,
         )
         return OrchestratorResult(
             topology="single",
@@ -320,20 +412,123 @@ def run_orchestrated(
             passed=result["passed"],
             failure_class=result["failure_class"],
             routing_reason=decision.reason,
-            worker_calls=result["calls"],
-            total_calls=result["calls"],
+            worker_calls=budget.calls - initial_calls,
+            total_calls=budget.calls - initial_calls,
+            crashed=result.get("crashed", False),
             elapsed_s=result["elapsed_s"],
             trace=result.get("trace", []),
+            telemetry=copy.deepcopy(result),
         )
 
-    # ── Fan-out / specialists path ───────────────────────────────────────────
+    # fan_out 是路由标签；当前按顺序执行独立子任务，不提供并行调度。
     trace: list[dict[str, Any]] = []
     subtask_results: list[dict[str, Any]] = []
-    decompose_calls = 0
-    bid_calls = 0
-    worker_calls = 0
+    counts = {"decompose": 0, "bid": 0, "worker": 0}
+    passed = False
+    failure_class = None
+    crashed = False
+    error_type = None
+    in_flight = False
+    phase = "decompose"
+    predicates: list[dict] = []
+    transcript: list[dict] = []
+    worker_state: dict = {}
+    usage_unknown = False
+    worker_totals = {key: 0 for key in ("turn", "repairs", "stall_events", "repeated_writes")}
+    worker_diagnostics: dict[str, dict] = {}
+    active_worker_start: int | None = None
+    idx = None
+    total_subtasks = 0
+
+    def gate_time() -> None:
+        if budget.remaining_seconds <= 0:
+            raise BudgetExceeded("wall-clock budget exhausted")
+
+    def snapshot(event: str) -> dict:
+        stage_counts = dict(counts)
+        totals = dict(worker_totals)
+        if active_worker_start is not None:
+            stage_counts["worker"] += budget.calls - active_worker_start
+            for key in totals:
+                totals[key] += worker_state.get(key, 0)
+        usage_complete = not in_flight and not usage_unknown
+        state = {
+            "event": event, "phase": phase, "idx": idx,
+            "topology": decision.topology, "execution": "serial",
+            "passed": passed, "failure_class": failure_class, "crashed": crashed,
+            "elapsed_s": max(0.0, time.monotonic() - started),
+            "calls": budget.calls, "total_calls": budget.calls - initial_calls,
+            "tokens": budget.total_tokens if usage_complete else None,
+            "known_tokens": budget.total_tokens,
+            "prompt_tokens": budget.prompt_tokens,
+            "completion_tokens": budget.completion_tokens,
+            "in_flight": in_flight, "usage_complete": usage_complete,
+            "decompose_calls": stage_counts["decompose"],
+            "bid_calls": stage_counts["bid"], "worker_calls": stage_counts["worker"],
+            "trace": trace,
+            "predicates": (worker_state.get("predicates", [])
+                           if phase == "worker" and event != "complete" else predicates),
+            "transcript": transcript,
+            "subtask_results": subtask_results, "total_subtasks": total_subtasks,
+            **totals,
+            "feedback_mode": feedback_mode, "stall_limit": stall_limit,
+            "diagnostics": {"workers": worker_diagnostics},
+            "worker": worker_state,
+        }
+        if error_type is not None:
+            state["error_type"] = error_type
+        return copy.deepcopy(state)
+
+    def notify(event: str) -> None:
+        if progress is not None:
+            progress(snapshot(event))
+
+    def complete(messages: list[dict], schema: list[dict], output_tokens: int) -> Reply:
+        nonlocal in_flight, transcript
+        transcript = _bounded_transcript(messages)
+        notify("before_call")
+        gate_time()
+        if (budget.calls >= budget.max_calls
+                or estimate_prompt_tokens(messages, schema) + output_tokens
+                > budget.remaining_tokens):
+            raise BudgetExceeded("model call budget exhausted before request")
+        before_calls, before_tokens = budget.calls, budget.total_tokens
+        call_started = time.monotonic()
+        call_error = None
+        in_flight = True
+        try:
+            notify("in_flight")
+            return llm.complete(copy.deepcopy(messages), copy.deepcopy(schema), budget,
+                                max_output_tokens=output_tokens)
+        except Exception as error:
+            call_error = type(error).__name__
+            raise
+        finally:
+            in_flight = False
+            counts[phase] += budget.calls - before_calls
+            trace.append({
+                "event": "llm", "phase": phase, "idx": idx,
+                "ok": call_error is None, "error_type": call_error,
+                "calls": budget.calls,
+                "tokens": None if usage_unknown else budget.total_tokens,
+                "prompt_tokens": budget.prompt_tokens,
+                "completion_tokens": budget.completion_tokens,
+                "known_tokens": budget.total_tokens, "usage_complete": not usage_unknown,
+                "call_delta": budget.calls - before_calls,
+                "token_delta": budget.total_tokens - before_tokens,
+                "elapsed_ms": max(0.0, time.monotonic() - call_started) * 1000,
+            })
+            notify("after_call")
 
     try:
+        artifact = _safe_path(artifact)
+        if not isinstance(inputs, list) or len(inputs) > 64:
+            raise DecomposeError("invalid top-level inputs")
+        allowed_inputs = {_safe_path(path) for path in inputs}
+        if artifact.casefold() in {path.casefold() for path in allowed_inputs}:
+            raise DecomposeError("artifact collides with an input")
+        if not tools.list(".").ok or tools.root is None:
+            raise _SafetyError("invalid workspace")
         # 1. Decompose
         decompose_messages = [
             {"role": "system", "content": (
@@ -345,28 +540,42 @@ def run_orchestrated(
                 ensure_ascii=False,
             )},
         ]
-        from mas.llm import estimate_prompt_tokens
-        est = estimate_prompt_tokens(decompose_messages, DECOMPOSE_SCHEMA)
-        if est + max_output_tokens > budget.remaining_tokens:
-            raise BudgetExceeded("token budget insufficient for decompose")
-        reply = llm.complete(
-            copy.deepcopy(decompose_messages),
-            copy.deepcopy(DECOMPOSE_SCHEMA),
-            budget, max_output_tokens=max_output_tokens,
-        )
-        decompose_calls = budget.calls
+        reply = complete(decompose_messages, DECOMPOSE_SCHEMA, max_output_tokens)
+        gate_time()
         subtasks = parse_decomposition(reply, depth=1)
+        total_subtasks = len(subtasks)
+        input_names = {path.casefold() for path in allowed_inputs}
+        for subtask in subtasks:
+            if not set(subtask.inputs) <= allowed_inputs:
+                raise DecomposeError("subtask inputs must come from top-level inputs")
+            if subtask.artifact.casefold() in input_names:
+                raise DecomposeError("subtask artifact collides with top-level input")
+        all_paths = {artifact.casefold(), *input_names,
+                     *(st.artifact.casefold() for st in subtasks)}
+        if any(parent.as_posix() in all_paths for path in all_paths
+               for parent in Path(path).parents if parent != Path(".")):
+            raise DecomposeError("file and directory paths collide")
+        # 完整读取后才允许竞标/执行，避免截断输入或执行到一半才发现非法分解。
+        source = FileTools(tools.root, max_bytes=tools.max_bytes,
+                           max_output=tools.max_bytes)
+        input_contents = {}
+        for path in allowed_inputs:
+            gate_time()
+            data = source.read(path)
+            if not data.ok:
+                raise _SafetyError("input read refused")
+            input_contents[path] = data.stdout
         trace.append({
             "event": "decompose", "subtask_count": len(subtasks),
-            "calls": decompose_calls,
+            "calls": counts["decompose"], "execution": "serial",
         })
-
-        if len(subtasks) > MAX_SUBTASKS:
-            raise DecomposeError(f"too many subtasks: {len(subtasks)} > {MAX_SUBTASKS}")
+        notify("decompose")
+        staged: list[tuple[Subtask, FileTools]] = []
 
         # 2. For each subtask: announce → bid → award → execute
         for idx, subtask in enumerate(subtasks):
-            # Bidding phase
+            phase = "bid"
+            worker_state = {}
             bids: list[Bid] = []
             for wid in worker_ids:
                 bid_messages = [
@@ -379,12 +588,8 @@ def run_orchestrated(
                         ensure_ascii=False,
                     )},
                 ]
-                bid_reply = llm.complete(
-                    copy.deepcopy(bid_messages),
-                    copy.deepcopy(BID_SCHEMA),
-                    budget, max_output_tokens=256,
-                )
-                bid_calls = budget.calls - decompose_calls
+                bid_reply = complete(bid_messages, BID_SCHEMA, 256)
+                gate_time()
                 try:
                     bids.append(parse_bid(bid_reply, wid))
                 except BidError:
@@ -397,20 +602,23 @@ def run_orchestrated(
                 "winner": winner.worker_id if winner else None,
             })
 
-            # Execute the subtask
-            sub_workspace = tools.root / f"subtask_{idx:02d}"
-            sub_workspace.mkdir(parents=True, exist_ok=True)
-            sub_tools = FileTools(sub_workspace, writable_paths=(subtask.artifact,))
-            sub_grader = FileTools(sub_workspace, max_output=1_000_000)
-
-            # Set up input files in the sub-workspace
+            gate_time()
+            if not tools.list(".").ok:
+                raise _SafetyError("workspace became unsafe")
+            # mkdtemp 原子新建，绝不复用旧目录、符号链接或预置产物。
+            sub_workspace = Path(tempfile.mkdtemp(prefix=f"subtask_{idx:02d}-", dir=tools.root))
+            for path in [subtask.artifact, *subtask.inputs]:
+                (sub_workspace / path).parent.mkdir(parents=True, exist_ok=True)
+            staging = FileTools(sub_workspace, max_bytes=tools.max_bytes,
+                                writable_paths=tuple(subtask.inputs))
             for inp in subtask.inputs:
-                src = tools.root / inp
-                if src.exists():
-                    (sub_workspace / inp).parent.mkdir(parents=True, exist_ok=True)
-                    (sub_workspace / inp).write_text(
-                        src.read_text(encoding="utf-8"), encoding="utf-8",
-                    )
+                if not staging.write(inp, input_contents[inp]).ok:
+                    raise _SafetyError("input staging refused")
+            sub_tools = FileTools(sub_workspace, max_bytes=tools.max_bytes,
+                                  writable_paths=(subtask.artifact,))
+            sub_grader = FileTools(sub_workspace, max_bytes=tools.max_bytes,
+                                   max_output=tools.max_bytes)
+            staged.append((subtask, sub_grader))
 
             def sub_verifier(st=subtask, grader=sub_grader) -> list[dict]:
                 checks = []
@@ -433,13 +641,51 @@ def run_orchestrated(
                                  "reason": "ok" if passed else "predicate_miss"})
                 return checks
 
-            worker_result = run_agent(
-                subtask.goal, subtask.artifact, subtask.inputs,
-                llm, sub_tools, budget, sub_verifier,
-                max_turns=max_turns, max_repairs=max_repairs,
-                max_output_tokens=max_output_tokens,
-            )
-            worker_calls = budget.calls
+            phase = "worker"
+            active_worker_start = budget.calls
+            worker_trace_start = len(trace)
+
+            def worker_progress(
+                state: dict, *, forward: bool = True,
+                trace_start: int = worker_trace_start, subtask_idx: int = idx,
+            ) -> None:
+                nonlocal worker_state, in_flight, crashed, transcript, usage_unknown
+                worker_state = copy.deepcopy(state)
+                in_flight = state.get("in_flight", False)
+                # 调用中的临时未知不污染后续结果；已结束调用的未知状态不可恢复。
+                if not in_flight or not forward:
+                    usage_unknown = usage_unknown or (
+                        state.get("usage_complete") is False
+                        or ("tokens" in state and state["tokens"] is None)
+                    )
+                crashed = crashed or state.get("crashed", False)
+                transcript = _bounded_transcript(state.get("transcript", []))
+                worker_state["transcript"] = transcript
+                worker_diagnostics[str(subtask_idx)] = copy.deepcopy(state.get("diagnostics", {}))
+                trace[trace_start:] = [
+                    {**copy.deepcopy(item), "phase": "worker", "subtask_idx": subtask_idx}
+                    for item in state.get("trace", [])
+                ]
+                if forward:
+                    notify("worker_progress")
+
+            try:
+                worker_result = run_agent(
+                    subtask.goal, subtask.artifact, subtask.inputs,
+                    llm, sub_tools, budget, sub_verifier,
+                    max_turns=max_turns, max_repairs=max_repairs,
+                    max_output_tokens=max_output_tokens, progress=worker_progress,
+                    feedback_mode=feedback_mode, stall_limit=stall_limit,
+                )
+                worker_progress(worker_result, forward=False)
+            finally:
+                worker_delta = budget.calls - active_worker_start
+                counts["worker"] += worker_delta
+                for key in worker_totals:
+                    worker_totals[key] += worker_state.get(key, 0)
+                usage_unknown = usage_unknown or in_flight
+                active_worker_start = None
+                in_flight = False
 
             subtask_results.append({
                 "idx": idx,
@@ -448,84 +694,104 @@ def run_orchestrated(
                 "assignee": winner.worker_id if winner else "orchestrator",
                 "passed": worker_result["passed"],
                 "failure_class": worker_result["failure_class"],
-                "calls": worker_result["calls"],
+                "calls": worker_delta,
+                "crashed": worker_result.get("crashed", False),
+                "workspace": sub_workspace.relative_to(tools.root).as_posix(),
                 "elapsed_s": worker_result["elapsed_s"],
             })
             trace.append({
                 "event": "subtask_complete", "idx": idx,
                 "passed": worker_result["passed"],
-                "calls": worker_result["calls"],
+                "calls": worker_delta,
+                "crashed": worker_result.get("crashed", False),
             })
 
-            if progress is not None:
-                progress({
-                    "event": "subtask", "idx": idx,
-                    "passed": worker_result["passed"],
-                    "total_subtasks": len(subtasks),
-                })
+            notify("subtask")
+            gate_time()
+            if worker_result.get("crashed", False):
+                break
 
-        # 3. Collect subtask artifacts into the root workspace so the
-        #    caller-supplied verifier can see them.
-        for idx, r in enumerate(subtask_results):
-            if not r["passed"]:
-                continue
-            sub_ws = tools.root / f"subtask_{idx:02d}"
-            src = sub_ws / r["artifact"]
-            if src.exists():
-                dst = tools.root / r["artifact"]
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                dst.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+        phase = "publish"
+        all_subtasks_passed = (
+            len(subtask_results) == len(subtasks)
+            and all(r["passed"] is True and not r["crashed"] for r in subtask_results)
+        )
+        if all_subtasks_passed:
+            for st, grader in staged:
+                if st.artifact != artifact:
+                    continue
+                gate_time()
+                content = grader.read(artifact)
+                if not content.ok or not tools.write(artifact, content.stdout).ok:
+                    raise _SafetyError("artifact publication refused")
+                gate_time()
 
-        # 4. Final verification on the primary artifact
-        final_checks = verifier()
-        all_passed = all(c.get("passed") for c in final_checks)
-
-        # Also check that all subtasks passed
-        all_subtasks_passed = all(r["passed"] for r in subtask_results)
-        overall_passed = all_passed and all_subtasks_passed
-
+        phase = "verify"
+        notify("before_verify")
+        gate_time()
+        try:
+            final_checks = verifier()
+        except Exception as error:  # noqa: BLE001 - 验证器边界仅保留异常类型。
+            raise _VerifierError(type(error).__name__) from None
+        gate_time()
+        if (not isinstance(final_checks, list) or len(final_checks) > 64
+                or any(not isinstance(check, dict) for check in final_checks)):
+            raise _VerifierError("InvalidVerification")
+        for check in final_checks:
+            accepted = type(check.get("passed")) is bool and check["passed"] is True
+            kind = check.get("kind")
+            path = check.get("path")
+            predicates.append({
+                "kind": kind if isinstance(kind, str) and kind in {
+                    "artifact_nonempty", "file_exists", "file_contains",
+                    "no_conflict_marker", "script_exits_zero", "tests_pass",
+                } else "predicate",
+                "path": path if isinstance(path, str) and path in {artifact, *inputs}
+                else artifact,
+                "passed": accepted, "reason": "ok" if accepted else "predicate_miss",
+            })
+        passed = bool(predicates) and all(p["passed"] for p in predicates) and all_subtasks_passed
+        failure_class = None if passed else "subtask_failed"
+        trace.append({"event": "verify", "passed": passed,
+                      "predicates": copy.deepcopy(predicates)})
     except BudgetExceeded:
-        return OrchestratorResult(
-            topology=decision.topology,
-            subtask_count=len(subtask_results),
-            passed=False,
-            failure_class="budget_exceeded",
-            subtask_results=subtask_results,
-            routing_reason=decision.reason,
-            decompose_calls=decompose_calls,
-            bid_calls=bid_calls,
-            worker_calls=worker_calls,
-            total_calls=budget.calls,
-            elapsed_s=time.monotonic() - started,
-            trace=trace,
-        )
-    except (LLMError, DecomposeError) as error:
-        return OrchestratorResult(
-            topology=decision.topology,
-            subtask_count=len(subtask_results),
-            passed=False,
-            failure_class=type(error).__name__.lower(),
-            subtask_results=subtask_results,
-            routing_reason=decision.reason,
-            decompose_calls=decompose_calls,
-            bid_calls=bid_calls,
-            worker_calls=worker_calls,
-            total_calls=budget.calls,
-            elapsed_s=time.monotonic() - started,
-            trace=trace,
-        )
-
+        failure_class = "budget_exceeded"
+    except LLMError:
+        failure_class = "llm_error"
+    except DecomposeError:
+        failure_class = "decomposeerror"
+    except _SafetyError:
+        failure_class = "safety_error"
+    except _VerifierError as error:
+        failure_class = "verifier_error"
+        error_type = error.args[0]
+    except Exception as error:  # noqa: BLE001 - 运行边界保留账本并标记崩溃。
+        failure_class = "orchestrator_exception"
+        crashed = True
+        error_type = type(error).__name__
+    in_flight = False
+    passed = passed and failure_class is None and not crashed
+    try:
+        notify("complete")
+    except Exception as error:  # noqa: BLE001 - 回调异常不能丢失最终账本。
+        passed = False
+        failure_class = "orchestrator_exception"
+        crashed = True
+        error_type = type(error).__name__
+        trace.append({"event": "progress_error", "error_type": error_type})
     return OrchestratorResult(
         topology=decision.topology,
         subtask_count=len(subtask_results),
-        passed=overall_passed,
-        failure_class=None if overall_passed else "subtask_failed",
+        passed=passed,
+        failure_class=failure_class,
         subtask_results=subtask_results,
         routing_reason=decision.reason,
-        decompose_calls=decompose_calls,
-        bid_calls=bid_calls,
-        worker_calls=worker_calls,
-        total_calls=budget.calls,
+        decompose_calls=counts["decompose"],
+        bid_calls=counts["bid"],
+        worker_calls=counts["worker"],
+        total_calls=budget.calls - initial_calls,
         elapsed_s=time.monotonic() - started,
         trace=trace,
+        crashed=crashed,
+        telemetry=snapshot("complete"),
     )

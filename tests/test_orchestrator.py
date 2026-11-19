@@ -617,6 +617,12 @@ class TestOrchestratorFanOut(unittest.TestCase):
         )
         self.assertEqual(result.subtask_count, 2)
         self.assertTrue(result.passed)
+        self.assertEqual((result.decompose_calls, result.bid_calls, result.worker_calls),
+                         (1, 4, 2))
+        self.assertEqual(result.total_calls, 7)
+        self.assertFalse((self.root / "b.md").exists())
+        workspace = self.root / result.subtask_results[1]["workspace"]
+        self.assertEqual((workspace / "b.md").read_text(encoding="utf-8"), "B")
 
     def verifier_for(self, path: str, text: str):
         def check():

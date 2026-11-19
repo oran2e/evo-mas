@@ -4,6 +4,11 @@
 > Do not start phase N+1 until phase N's gate is green. Two of these phases exist
 > specifically because research says skipping them is how multi-agent systems fail.
 
+当前执行顺序固定为 **baseline → 隔离与审批 → multi-agent → memory / evolution**。
+保持现有原生 tool-call 框架，不换框架、不做前端。先重复单 agent baseline 并做同预算反馈对比；
+在启用 shell/code execution 前完成 OS 隔离和审批门禁，再验证 multi-agent，最后评估记忆与演化。
+下文阶段是路线图，不代表所有能力已实现；历史测试数量不代表当前 HEAD。
+
 ## The two research findings that changed the design
 
 **F1 — MAST (NeurIPS 2025, 1,642 annotated traces across 7 frameworks).**
@@ -31,8 +36,9 @@ goal arrives
   └─ requires specialisation we can name (search-heavy vs code-heavy)   → SPECIALISTS
 ```
 
-Never fan out "because multi-agent is the assignment". Every fan-out must be paid for
-in lower wall-clock time, and we measure it.
+上述路由是目标设计。当前关键词仅为启发式，尚不能证明子任务独立；实际子任务调度仍串行，
+竞标候选仅为标签，使用相同 LLM 执行器。fan-out 控制流不能作为并行执行或加速证据，
+`--multi-agent` 默认关闭，须以同预算 live 对比验证收益。
 
 ## Phase 1 — Harness before agents (Day 1–2)
 
@@ -50,7 +56,7 @@ baseline you cannot tell a prompt improvement from luck.
 
 ## Phase 2 — Single-agent vertical slice (Day 3–5)
 
-- tools: `fs.read/write/list`, `shell.exec` (timeout, output cap, cwd locked)
+- 当前工具为 `fs.read/write/list`；`shell.exec` 仍待 OS 隔离及审批门禁，timeout、输出上限、cwd 和路径限制不等于 OS 隔离
 - agent loop on native tool calls, `max_turns` hard cap, no debate, no memory yet
 - predicates evaluated by a stub verifier
 
@@ -62,7 +68,7 @@ baseline you cannot tell a prompt improvement from luck.
 - ✅ `mas/orchestrator.py`: routing (single by default, fan_out for parallel markers),
   decompose via structured output, bounded Contract-Net (depth 2 / 12 subtasks / 3 rounds)
 - ✅ opt-in `--multi-agent` runner flag; single-agent baseline unchanged
-- ✅ 52 unit tests (routing, decompose validation, bidding, award, fan-out e2e, error paths)
+- 历史记录：52 项单元测试涉及路由、分解校验、竞标、授标、fan-out 与错误路径；不是当前 HEAD 的通过数
 - ⬜ Live gate: `TCR_multi >= TCR_base` **and** `Time_multi < Time_base` on the 15-task pool
 
 **Gate:** `TCR_multi >= TCR_base` **and** `Time_multi < Time_base` on the same 15 tasks.
@@ -101,16 +107,18 @@ assignment says "multi-agent" is how you lose both metrics.
 | premature termination (6.2%) | artifact existence is mandatory before DONE |
 | fail to ask clarification (6.8%) | `QUESTION` message type + confidence gate |
 
-**Evaluation protocol gate (2026-11-16).** Before P4 optimisation, use
-`bench/splits.py` to build a seed-reproducible, digest-validated manifest and
-`bench/runner.py --split-manifest ... --split ...` to keep held-out tasks frozen
-(no reflection, memory retrieval or prompt evolution). Report seeded bootstrap
-intervals and paired same-budget deltas via `bench/stats.py`; a single repeat has
-no estimable interval. The pool was expanded to 15 tasks (3 per family) on
-2026-11-16, so equal-split ratios (1/3, 1/3, 1/3) now yield `family_disjoint=True`
-with a 5/5/5 split. The default 0.6/0.2/0.2 ratios still produce heldout=0 at this
-pool size, so equal ratios must be used explicitly. This is protocol plumbing, not
-model-accuracy evidence.
+**Evaluation protocol gate（更正 2026-11-16 的解释）。** `bench/splits.py` 的 schema v2
+拒绝错误 v1；加载时验证 digest 并从分配重算 metadata，runner 再绑定实际任务 SHA-256 / family。
+仅修改 metadata 后重签 digest 不能通过语义校验。15 个公开开发任务分属 5 个 family、每族 3 个；
+等比 (1/3, 1/3, 1/3) 是 **task-ID-disjoint within-family stratified**，每族 1/1/1，
+总计 5/5/5。各 split 共享全部 5 个 family，因此 `task_disjoint=True`、
+`family_disjoint=False`、`template_disjoint=None`（未验证）、`all_splits_nonempty=True`。
+默认 0.6/0.2/0.2 每族 2/1/0，总计 10/5/0，heldout 为空。
+
+`--split-manifest ... --split ...` 限制运行选择；`heldout_locked` 只是策略标签，
+并非已实现的防泄漏保证。公开开发任务无论如何重新分配都不是独立 holdout，
+未来独立评估仍需未参与开发的任务、冻结流程与防泄漏验证。`bench/stats.py` 可用于 seeded
+bootstrap 区间与同预算配对差值；单次重复不能估计区间。协议接线不能作为模型准确率证据。
 
 ## Phase 7 — Test Set freeze (≈ W6)
 
@@ -121,6 +129,21 @@ Every change must come with before/after `report.json`. No refactoring after day
 
 Narrative spine: baseline → multi-agent (with the honest gate result) → memory ablation →
 failure-mode evolution. Numbers before prose.
+
+## 2026-11-19 pre-merge review evidence
+
+Current local revision (before commit): 687 pytest tests passed; Ruff E4/E7/E9/F,
+`git diff --check`, and strict robustness gate passed. Stub smoke passed 1/1;
+15-task FakeLLM baseline and structured-feedback replays each passed 45/45 over
+three repetitions; actual fan-out fixture passed 1/1. These are offline engineering
+checks, not live model accuracy or generalization evidence. Independent read-only
+source review found no confirmed merge blocker in split semantics, manifest/task
+binding, artifact permissions, deadline accounting, or top-level acceptance.
+
+Known limits remain: task parsing and hashing are not an atomic filesystem snapshot;
+manifest validation does not replay the seed/ratio allocation algorithm; custom
+verifiers remain a caller trust boundary; filesystem restrictions are not OS isolation.
+Merge still requires fresh CI for the submitted HEAD, followed by main verification.
 
 ## Standing rules
 

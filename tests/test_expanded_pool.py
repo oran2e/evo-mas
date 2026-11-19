@@ -1,8 +1,7 @@
-"""Tests for the expanded task pool (15 tasks, 5 families, >=3 per family).
+"""扩展池协议测试：15 个任务、5 个家族，每族至少 3 个任务。
 
-These verify that the pool is sufficient for family-disjoint splits, that
-fake replays cover every task, and that the manifest protocol now yields
-``family_disjoint=True`` with equal-split ratios. No live model is involved.
+等比分配提供完整的家族覆盖，但各 split 共享家族，并非家族互斥的
+独立 holdout。测试仅使用 fake 回放，不涉及真实模型。
 """
 from __future__ import annotations
 
@@ -44,7 +43,7 @@ def _pool() -> list[dict[str, str]]:
 
 
 class TestPoolShape:
-    """The task pool must have >=3 tasks per family for family-disjoint splits."""
+    """每族至少 3 个任务才能在三等分时覆盖所有 split。"""
 
     def test_at_least_fifteen_tasks(self):
         assert len(_task_files()) >= 15
@@ -87,14 +86,24 @@ class TestPoolShape:
             assert has_content, f"task {task['id']} lacks positive content predicate"
 
 
-class TestFamilyDisjointManifest:
-    """With >=3 tasks per family and equal ratios, splits must be family-disjoint."""
+class TestWithinFamilyManifest:
+    """等比分配的任务 ID 互斥，但每一对 split 都共享全部五个家族。"""
 
-    def test_equal_split_is_family_disjoint(self):
+    def test_equal_split_shares_all_five_families(self):
         manifest = build_manifest(_pool(), seed=20261116, ratios=(1 / 3, 1 / 3, 1 / 3))
-        assert manifest["family_disjoint"] is True
+        assert manifest["schema_version"] == 2
+        assert manifest["strategy"] == "within_family_stratified"
+        assert manifest["family_disjoint"] is False
+        assert manifest["task_disjoint"] is True
+        assert manifest["template_disjoint"] is None
+        assert manifest["all_splits_nonempty"] is True
+        assert manifest["empty_splits"] == []
         assert manifest["underpopulated_families"] == []
         assert manifest["counts"] == {"development": 5, "selection": 5, "heldout": 5}
+        for overlaps in manifest["family_overlap"].values():
+            for families in overlaps.values():
+                assert set(families) == EXPECTED_FAMILIES
+        assert manifest["warnings"]
 
     def test_default_ratios_still_underpopulated_at_three(self):
         # 3 tasks per family with 0.6/0.2/0.2 yields (2, 1, 0) -> heldout empty.
@@ -102,6 +111,8 @@ class TestFamilyDisjointManifest:
         assert manifest["family_disjoint"] is False
         assert len(manifest["underpopulated_families"]) == 5
         assert manifest["counts"]["heldout"] == 0
+        assert manifest["all_splits_nonempty"] is False
+        assert manifest["empty_splits"] == ["heldout"]
 
     def test_splits_are_mutually_exclusive(self):
         manifest = build_manifest(_pool(), seed=42, ratios=(1 / 3, 1 / 3, 1 / 3))
@@ -189,7 +200,7 @@ class TestManifestRunnerIntegration:
         assert len(report["tasks"]) == 5
         assert all(t["passed"] for t in report["tasks"])
         protocol = report["evaluation_protocol"]
-        assert protocol["family_disjoint"] is True
+        assert protocol["family_disjoint"] is False
         assert protocol["split_task_count"] == 5
 
     def test_fake_backend_rejects_selection_split(self, tmp_path):
