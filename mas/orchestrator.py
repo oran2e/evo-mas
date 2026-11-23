@@ -47,12 +47,18 @@ DECOMPOSE_SCHEMA = [
         "type": "function",
         "function": {
             "name": "decompose",
-            "description": "Decompose a goal into independent subtasks.",
+            "description": (
+                "Decompose into independent subtasks using only the declared inputs. "
+                "Exactly one subtask must produce the requested top-level artifact. "
+                "Every artifact needs file_contains or no_conflict_marker validation."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "subtasks": {
                         "type": "array",
+                        "minItems": 1,
+                        "maxItems": MAX_SUBTASKS,
                         "items": {
                             "type": "object",
                             "properties": {
@@ -61,13 +67,25 @@ DECOMPOSE_SCHEMA = [
                                 "inputs": {"type": "array", "items": {"type": "string"}},
                                 "done_when": {
                                     "type": "array",
+                                    "minItems": 1,
+                                    "maxItems": 63,
+                                    "description": (
+                                        "Include file_contains or no_conflict_marker on the artifact. "
+                                        "Paths must be the artifact or declared inputs. "
+                                        "file_contains requires non-empty literal text; "
+                                        "do not invent predicate kinds or unknown expected contents."
+                                    ),
                                     "items": {
                                         "type": "object",
                                         "properties": {
-                                            "kind": {"type": "string"},
+                                            "kind": {
+                                                "type": "string",
+                                                "enum": ["file_exists", "file_contains", "no_conflict_marker"],
+                                            },
                                             "path": {"type": "string"},
                                             "text": {"type": "string"},
                                         },
+                                        "required": ["kind", "path"],
                                     },
                                 },
                             },
@@ -153,7 +171,13 @@ class Subtask:
 
 
 class DecomposeError(ValueError):
-    """Invalid decomposition output."""
+    """Invalid decomposition output with an allowlisted public diagnostic."""
+
+    def __init__(self, message: str, *, code: str = "invalid_decomposition") -> None:
+        super().__init__(message)
+        self.code = code if code in {
+            "unsupported_predicate", "missing_final_artifact",
+        } else "invalid_decomposition"
 
 
 class _SafetyError(ValueError):
@@ -217,7 +241,7 @@ def _validate_predicate(predicate: Any) -> dict[str, Any]:
     if not isinstance(kind, str) or kind not in {
         "file_exists", "file_contains", "no_conflict_marker",
     }:
-        raise DecomposeError(f"unsupported predicate kind: {kind}")
+        raise DecomposeError("unsupported predicate kind", code="unsupported_predicate")
     if not isinstance(predicate.get("path"), str) or not predicate["path"]:
         raise DecomposeError("predicate path required")
     result = {"kind": kind, "path": _safe_path(predicate["path"])}
@@ -428,6 +452,7 @@ def run_orchestrated(
     failure_class = None
     crashed = False
     error_type = None
+    decomposition_error = None
     in_flight = False
     phase = "decompose"
     predicates: list[dict] = []
@@ -472,7 +497,10 @@ def run_orchestrated(
             "subtask_results": subtask_results, "total_subtasks": total_subtasks,
             **totals,
             "feedback_mode": feedback_mode, "stall_limit": stall_limit,
-            "diagnostics": {"workers": worker_diagnostics},
+            "diagnostics": {"workers": worker_diagnostics, **(
+                {"decomposition_error": decomposition_error}
+                if decomposition_error is not None else {}
+            )},
             "worker": worker_state,
         }
         if error_type is not None:
@@ -533,7 +561,13 @@ def run_orchestrated(
         decompose_messages = [
             {"role": "system", "content": (
                 "你是任务分解器。将目标分解为独立的子任务，每个子任务必须有明确的产物文件"
-                "和至少一个验证谓词。不要执行任何工具，只调用 decompose 返回结果。"
+                "和至少一个内容验证谓词。只调用一次 decompose，不执行文件工具。"
+                "验证谓词 kind 只允许 file_exists、file_contains、no_conflict_marker；"
+                "每个产物必须包含 file_contains（text 为非空字面文本）或 no_conflict_marker。"
+                "未知输入内容时不要编造预期文本，可以使用 no_conflict_marker。"
+                "产物只能为安全相对路径的 .md/.txt；inputs 只能来自顶层 inputs。"
+                "子任务产物不可重复，不可读取其他子任务产物；"
+                "必须有且只有一个子任务产物精确等于顶层 artifact，系统不会自动合并其他产物。"
             )},
             {"role": "user", "content": json.dumps(
                 {"goal": goal, "artifact": artifact, "inputs": inputs},
@@ -555,6 +589,8 @@ def run_orchestrated(
         if any(parent.as_posix() in all_paths for path in all_paths
                for parent in Path(path).parents if parent != Path(".")):
             raise DecomposeError("file and directory paths collide")
+        if sum(st.artifact == artifact for st in subtasks) != 1:
+            raise DecomposeError("exact top-level artifact required", code="missing_final_artifact")
         # 完整读取后才允许竞标/执行，避免截断输入或执行到一半才发现非法分解。
         source = FileTools(tools.root, max_bytes=tools.max_bytes,
                            max_output=tools.max_bytes)
@@ -758,8 +794,10 @@ def run_orchestrated(
         failure_class = "budget_exceeded"
     except LLMError:
         failure_class = "llm_error"
-    except DecomposeError:
+    except DecomposeError as error:
         failure_class = "decomposeerror"
+        decomposition_error = error.code
+        trace.append({"event": "decompose_rejected", "code": decomposition_error})
     except _SafetyError:
         failure_class = "safety_error"
     except _VerifierError as error:
