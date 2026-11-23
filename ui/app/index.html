@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>EVO-MAS · 协作工作台</title>
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#workspace">跳至协作流</a>
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="EVO-MAS 工作台首页"><span class="brand-mark" aria-hidden="true">E</span><strong>EVO-MAS</strong><span class="brand-caption">协作工作台</span></a>
+    <div class="header-status"><span id="mode" class="badge">模式待确认</span><span id="connection" role="status">正在连接…</span><button id="open-guide" class="secondary" type="button" aria-haspopup="dialog" aria-controls="guide-dialog">使用指南</button><button id="refresh" class="quiet" type="button">刷新</button></div>
+  </header>
+  <div id="mode-notice" class="mode-notice" role="status">正在读取本地服务。尚未获得任何任务数据。</div>
+  <div id="connection-error" class="connection-error" hidden></div>
+  <div class="layout">
+    <aside class="sidebar" aria-label="任务与自动化">
+      <button id="new-job" class="primary full" type="button">＋ 新建任务</button>
+      <section aria-labelledby="jobs-heading">
+        <div class="section-heading"><h2 id="jobs-heading">任务</h2><span id="job-count" class="count">—</span></div>
+        <nav id="job-list" class="job-list" aria-label="选择任务"><p class="empty-small">正在等待服务数据…</p></nav>
+      </section>
+      <section class="automations-section" aria-labelledby="automations-heading">
+        <div class="section-heading"><h2 id="automations-heading">自动化</h2><button id="new-automation" class="quiet" type="button">＋ 新建</button></div>
+        <div id="automation-list"><p class="empty-small">正在等待服务数据…</p></div>
+      </section>
+      <p class="sidebar-note">每 2 秒同步 · 本地服务<br>暂停自动化不会终止已排队任务。</p>
+    </aside>
+    <main id="workspace" tabindex="-1">
+      <section class="quick-start" aria-labelledby="quick-start-title">
+        <div><h2 id="quick-start-title">从目标到验收</h2><p>选择角色与 checks · 观察协作流 · 核对候选和独立 smoke</p><p id="demo-hint" class="section-caption">连接后按真实模式载入模板，仅预填，核对后再创建。</p></div>
+        <button id="load-demo" class="secondary" type="button" aria-haspopup="dialog" aria-controls="create-dialog" disabled>载入演示任务</button>
+      </section>
+      <p id="selection-pending" class="form-note" role="status" hidden>正在同步新任务，任务记录尚未返回…</p>
+      <div id="workspace-empty" class="welcome">
+        <span class="eyebrow">多角色 · 可追溯协作</span><h1>从一个明确的目标开始</h1>
+        <p>选择参与角色，查看协作事件，<br>在需要时补充信息并审批操作。</p>
+        <button id="empty-new-job" class="primary" type="button">创建第一个任务</button>
+        <p class="welcome-note">这里仅展示服务返回的数据。候选完成不等于独立验收通过。</p>
+      </div>
+      <section id="job-workspace" hidden aria-labelledby="job-title">
+        <header class="job-header"><div class="section-heading"><span class="eyebrow">协作空间</span><span id="job-status" class="badge"></span></div><h1 id="job-title"></h1><p id="job-meta" class="muted"></p></header>
+        <div id="metrics" class="metrics" aria-label="后端返回的任务指标"></div>
+        <div id="verification" class="verification"></div>
+        <p id="job-error" class="inline-error" hidden></p>
+        <section id="pending-section" class="pending-section" hidden aria-labelledby="pending-heading"><h2 id="pending-heading">需要你的回应</h2><div id="pending-list"></div></section>
+        <section class="flow-section" aria-labelledby="flow-heading">
+          <div class="section-heading"><h2 id="flow-heading">协作流</h2><span id="event-count" class="muted"></span></div>
+          <p class="section-caption">仅显示后端脱敏事件，不含完整对话正文。最多保留最近 256 条。</p>
+          <ol id="events" class="events" aria-label="协作事件"></ol>
+          <p id="events-empty" class="empty-small">尚无协作事件。任务开始后会自动同步。</p>
+        </section>
+        <form id="message-form" class="composer">
+          <fieldset id="message-fields"><legend>向角色发送消息</legend><div id="message-roles" class="role-options"></div><label class="sr-only" for="message-text">消息正文</label><textarea id="message-text" maxlength="16384" rows="3" required placeholder="补充要求或向指定角色提问…"></textarea><div class="composer-footer"><p id="message-hint" class="muted"></p><button id="send-message" class="primary" type="submit">发送消息</button></div></fieldset>
+          <p id="message-error" class="inline-error" role="alert" hidden></p>
+        </form>
+      </section>
+    </main>
+    <aside class="inspector" aria-label="角色与产物">
+      <section aria-labelledby="roles-heading"><div class="section-heading"><h2 id="roles-heading">协作角色</h2><span class="eyebrow">TEAM</span></div><div id="role-roster"></div></section>
+      <section class="artifact-section" aria-labelledby="artifacts-heading"><div class="section-heading"><h2 id="artifacts-heading">候选产物</h2><span id="artifact-count" class="count">—</span></div><label for="artifact-role" class="small-label">按角色查看</label><select id="artifact-role"><option value="">全部角色</option></select><div id="artifact-list" class="artifact-list"></div><div id="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-title"></h3><button id="reload-artifact" class="quiet" type="button">重新读取</button></div><p id="artifact-state" class="muted" role="status"></p><pre id="artifact-content" tabindex="0" aria-label="产物纯文本预览"></pre></div><p class="section-caption">产物仅以纯文本预览；文件存在不代表通过验收。</p></section>
+      <details class="capabilities"><summary>服务能力与边界</summary><div id="capabilities"><p class="muted">等待服务数据…</p></div></details>
+    </aside>
+  </div>
+  <dialog id="create-dialog" aria-labelledby="create-title">
+    <div class="dialog-heading"><div><span class="eyebrow">开始协作</span><h2 id="create-title">新建任务</h2></div><button id="close-dialog" class="quiet" type="button" aria-label="关闭新建窗口">关闭</button></div>
+    <form id="create-form">
+      <fieldset id="create-fields">
+        <div class="template-picker" role="group" aria-labelledby="template-label">
+          <span id="template-label" class="small-label">任务模板 · 任务和自动化均可使用</span>
+          <div class="button-row"><button id="template-blank" class="secondary" type="button">空白任务</button><button id="template-demo" class="secondary" type="button">双角色演示</button></div>
+          <p id="template-hint" class="section-caption" role="status">仅点击模板才会替换目标、角色和 checks；关闭窗口保留草稿。</p>
+        </div>
+        <div id="automation-name-field" hidden><label for="automation-name">自动化名称</label><input id="automation-name" maxlength="128" placeholder="例如：定期检查项目质量"></div>
+        <label for="goal">任务目标</label><textarea id="goal" rows="5" maxlength="16384" required placeholder="描述希望完成的工作、约束和预期产物…"></textarea>
+        <fieldset class="recipient-field"><legend>参与角色 <span class="muted">至少选择一个</span></legend><div id="create-roles" class="role-options"></div></fieldset>
+        <div id="checks-field"><label for="job-checks">可选独立验收（JSON 数组）</label><textarea id="job-checks" rows="5" spellcheck="false" aria-describedby="checks-help" placeholder='[{"agent":"coder","path":"result.md","contains":"验收说明"}]'></textarea><p id="checks-help" class="section-caption">留空或 []：unverified。最多 16 项；agent 为角色标识，path 为安全平面 .md/.txt 文件名，contains 为非空且最多 1024 字符的词串。指定角色须明确提交该文件。宿主执行区分大小写的字面匹配开发验收（smoke），不是语义验收或官方评测。</p></div>
+        <label id="memory-field" class="check-label"><input id="memory-enabled" type="checkbox" checked>允许使用角色记忆（以服务配置为准）</label>
+        <div id="automation-fields" hidden><label for="interval">执行间隔（秒）</label><input id="interval" type="number" min="60" max="31536000" step="1" value="3600"><p class="section-caption">至少 60 秒；自动化任务默认请求使用记忆。每次运行独立执行上方 checks；留空则保持 unverified。</p><label class="check-label"><input id="automation-enabled" type="checkbox">创建后启用周期执行</label><p class="section-caption">默认暂停；可先“运行一次”核对结果。启用后等待首个间隔，暂停不终止已入队任务。</p></div>
+        <p id="create-mode" class="form-note"></p>
+        <p id="create-error" class="inline-error" role="alert" hidden></p>
+        <div class="dialog-footer"><button id="create-submit" class="primary" type="submit">创建任务</button></div>
+      </fieldset>
+    </form>
+  </dialog>
+  <dialog id="guide-dialog" class="guide-dialog" aria-labelledby="guide-title">
+    <div class="dialog-heading"><div><span class="eyebrow">OPERATOR NOTES</span><h2 id="guide-title">使用指南</h2></div><form method="dialog"><button class="quiet" autofocus>关闭</button></form></div>
+    <p class="guide-intro">先完成一次可核对的文本协作，再按需要增加任务。页面只展示后端返回的状态与证据。</p>
+    <ol class="guide-steps">
+      <li><h3>启动服务，确认真实模式</h3><p>在项目根目录准备好 Python 依赖与 runs 父目录，使用独立运行目录启动离线服务：</p><pre><code>python -m mas.web --root runs/web-offline-guide --port 8873 --no-memory</code></pre><p>使用 HKGAI 时，由宿主准备私有配置文件；将路径占位符替换为实际路径，不在目标或页面中填写密钥：</p><pre><code>python -m mas.web --root runs/web-live-guide --port 8873 --allow-live --env-file /absolute/path/.env --no-memory</code></pre><p>按终端实际输出的地址打开页面，不直接打开 HTML。端口占用时先核对实例或更换端口与运行目录。顶部以服务返回的离线 / LIVE 模式为准；离线仅生成固定候选，LIVE 可能消耗模型额度。</p></li>
+      <li><h3>选择目标与参与角色</h3><p>点击“载入演示任务”预填目标、角色和 checks，核对后手动创建。离线只选 coordinator，固定生成 result.md，检查“离线”。LIVE 选择 coordinator + reviewer，分别提交包含 DEMO_READY 的 final.md 与包含 REVIEW_READY 的 review.md。任务和自动化创建窗口都可选模板。</p></li>
+      <li><h3>观察分派与委派</h3><p>在协作流展开事件字段，区分 message（消息）、dispatch（分派）与 delegation（委派）。双角色模板要求协调者用 message 给 reviewer 发送完整计划，不用 delegate；双方各自 fs_write 并 finish 提交，不搜索、不执行代码、不发布。消息入队不等于已处理；本模板不应出现委派，其他任务的委派按实际事件核对。</p></li>
+      <li><h3>分别检查候选与独立 smoke</h3><p>按角色预览文件，对照实际消息、提交记录与验收字段。completed 只表示候选完成；reviewer 参与不代表 verified。checks 仅对指定角色明确提交的文件做区分大小写的字面匹配。verified、passed=true 与 scope=smoke 表示配置的文本检查通过，不证明语义正确、代码运行或官方评测通过；无 checks 默认 unverified。</p></li>
+      <li><h3>手动运行、暂停 automation</h3><p>新建自动化默认暂停，可使用相同模板和 checks。创建后点“运行一次”生成独立任务；启用才开始周期调度，每次运行独立执行保存的 checks。暂停只停止未来周期触发，已排队任务继续；同一自动化有活动任务时不能重复运行。自动化默认请求记忆，实际以服务配置为准。</p></li>
+      <li><h3>用新预算发起 followup</h3><p>结束任务在上下文仍可用时显示“创建后续任务”。它创建新 ID、新会话、新预算和新工作区，只带入所选角色已提交的文本摘录，可能截断；不继承 checks 或审批，默认 unverified。需要验收时另建任务并显式填写 checks。</p></li>
+    </ol>
+    <p class="guide-reference">完整启动配置、主委派演示、审批与故障排查见仓库文件 <code>docs/OPERATOR_GUIDE.md</code>。</p>
+  </dialog>
+  <div id="toasts" class="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+  <noscript><p class="connection-error">请启用 JavaScript 以连接本地协作服务。</p></noscript>
+</body>
+</html>
