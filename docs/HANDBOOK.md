@@ -1,6 +1,146 @@
 # Project Handbook — Evolutionary Multi-Agent Collaboration System
 
-> **Status:** living document · v0.1 · last updated 2026-11-05
+## 使用者入口与产品方向（2026-11-24）
+
+首次启动、现场演示和排错请从 [操作手册](OPERATOR_GUIDE.md) 开始；课程要求覆盖、非官方估分和下一阶段完成门槛见 [课程交付审计](COURSE_READINESS.md)。本手册继续保存工程决策与历史证据，避免把首次使用流程埋在开发日志中。
+
+当前方向是可验证、可追溯、受控执行的多 Agent 协作平台。主 Demo 从用户目标出发，经 coordinator → coder → reviewer → coordinator 完成源码交接与静态审阅；界面预填模板是更短的双角色消息演示。文档 smoke、真实代码执行、远端发布和性能收益分别留证。
+
+前端本次增加常驻入门入口、使用指南、按真实服务模式切换的演示模板、任务/automation 独立草稿和新任务同步提示。模板仅预填，用户提交后才创建任务。界面保持原生 HTML/CSS/JavaScript，无额外前端框架。当前完成度和限制以课程审计为准，后续优先补真实链路和效果证据。
+
+## 2026-11-23 协作 MVP 当前实现与证据
+
+操作入口见 [MVP.md](MVP.md)，运行时契约见 [architecture.md §19](architecture.md#19-协作-mvpplatform-运行时2026-11-23)。
+新 `mas.chat` / `mas.web` → `CollaborationSession` 与旧 `bench.runner` → `mas/orchestrator.py`
+分别记录；下文旧阶段中的“memory 未实现”、默认关闭的 multi-agent 和 SQLite 规划不描述新 platform。
+
+新 MVP 为同步、有界的四角色 coordinator / researcher / coder / reviewer。宿主限制各自工具权限，
+每个角色有独立 transcript、workspace 和 JSON 记忆，通过递归 `delegate` 与 `finish.files`
+显式交接，所有角色共享 `Budget`。会话默认关闭自动调度，显式 `auto_dispatch=True` 或
+`run_group(goal, recipients)` 可开启 FIFO 有界消息调度；`queued` 仅证明入队。
+CLI 群消息仍不自动调度，网页使用 `run_group`。同一会话须在创建线程串行调用；Web 的多个 job
+可并发，不代表角色在同一 session 中并行。HITL 仅同进程同实例恢复，不支持重启恢复。
+
+- **功能工作台**：`ui/app` 已接入 `mas.web`，支持任务、角色消息、人工问答/逐次审批、候选产物
+  和 automation。旧 `ui/` 根目录是只读实验控制台，其历史“无执行 API”和浏览器证据不覆盖新页面。
+- **独立验收**：平台提供 `subtask_verifier(agent, goal, workspace, candidate)`，在每个完成 frame
+  （含顶层）调用，并保留独立最终 `verifier()`。网页 `POST /api/jobs` 已支持可选 `checks`，
+  每项包含 `agent/path/contains`；宿主按角色检查完成 frame 明确提交的 `finish.artifact/files`，
+  最终取指定角色最后已完成 frame 的提交清单，安全读取后做大小写敏感 UTF-8 字面子串检查。
+  未提交文件或其他角色同名文件不算交付。省略或空 checks 仍为候选完成、
+  `passed=false / verification=unverified`；配置后属于 `verification_scope=smoke`，
+  即使通过也不写任务成功记忆。先前网页尚未接入两类 verifier 的说明仅描述接入前状态。
+- **私有记忆**：同 root/agent 的初始化、读取及完整读改写由稳定独立锁文件跨线程/进程串行化；
+  JSON 原子替换并 fsync，依赖受信目录树。独立通过的 frame 可按 task 范围规则记成功经验，
+  smoke 和未验收候选不能记成功；锁和检索实现不证明性能提升。
+- **automation**：真实间隔调度，可启停及手动运行一次；暂停不取消已排队任务。每 tick 最多触发
+  一次，忙碌/队列满跳过、不补跑遗漏周期；重启恢复配置与历史，将活跃 job 标为 `interrupted`，
+  重算下一次时间，不恢复会话/审批或重放旧任务。创建支持可选 `checks`，默认 `[]`；旧 version-1
+  automation/job 缺失时补 `[]`。创建及手动/tick 触发均深拷贝 checks，避免配置与各 job 共享引用。
+  `POST /api/automations/{id}` 启停仍只接受 `enabled`，不提供 checks 编辑；前端创建可配置 checks。
+- **后续任务**：前端依据 `can_followup` 显示“创建后续任务”，调用 `POST /api/jobs/{id}/followup`，
+  成功后选择新 job 并保留源记录。服务未停止、源状态为 `completed/failed`、同进程源上下文可用且
+  源 ID 已退出 `running` 时才允许；payload 仅含 `text`（最多 4096 字符）与 `recipients`。
+  历史仅取所选角色最后已完成 frame 明确提交的安全文本摘录，序列化 JSON 最多 6000 字符，
+  源目标最多 1000、每文件最多 2000、最多 12 个文件，均作为不可信参考。
+  这是使用新预算、新工作区的独立任务，不恢复原 session，不继承旧 checks 或审批。
+  进程内源上下文重启丢失，持久化历史不能恢复该能力；详见 [MVP §9](MVP.md#9-本地功能工作台与-automation)。
+- **开发评测**：`bench.platform_eval` 的 `single/multi/memory` 每任务共享相同预算上限，训练成本
+  单列。fake 根据 checks 直接构造答案，标为 `synthetic`；大小写敏感 `contains` 仅检查最终 `.md`
+  子串。每个 memory eval 独立复制训练记忆，不污染训练库或累计其他 eval 经验。该 harness 已实现，
+  不表示官方评测、同预算收益或记忆消融结论已完成，操作说明见 [MVP §10](MVP.md#10-三模式同预算-development-harness)。
+
+从项目根使用已安装项目依赖的 Python 3.11+ 环境运行
+`python -m mas.web --root runs/web-local --port 8873`；本机 managed Python 为
+`/Users/zicheng/.workbuddy/binaries/python/envs/default/bin/python`。当前真实实例记录为
+`runs/web-live-20261123-b`、端口 `8873`，本轮未重新验证；完整启动说明见 [MVP §9](MVP.md#9-本地功能工作台与-automation)。
+
+已有真实网页消息调度与独立检查实测：**2/2，5 calls、14418 tokens、17.002 秒**。
+本次按用户提供的已有记录补记，未重新运行；为非官方 smoke，不证明语义质量或多 Agent 增益。
+
+以下 smoke 与 Python 后端记录适用于较早 CLI/宿主验收，不作为新网页或评测 harness 的本轮证据。
+
+已有 HKGAI 复验摘要位于会话根 `outputs/mvp-live-retest-summary.json`：**19 calls、85789 tokens、
+162.59 秒、3 个专家 candidate，文本 smoke 通过**。首轮 **`TURN_LIMIT` 失败**保留。
+复验的 `verification_scope=smoke`，不是课程官方评测、任务级正确率或多 Agent 效果对照；
+该次 Python/Git 均为 `unavailable`，没有执行 Python/Git。本文只引用已有摘要，不重新发起调用。
+
+JSON 记忆已经实现，但没有性能提升证据；未独立验收的候选（包括专家 candidate）和 smoke 不写为任务成功。
+Python 后端已有独立宿主获批验收：同目录导入、两断言通过、退出码 0，详见 [MVP §6](MVP.md#6-python宿主预拉-digest-镜像逐次人审)。
+2026-11-23 13:08 轮次仅核对既有 `outputs/mvp-python-verification.json` 安全摘要并同步文档，
+未重新执行；这不是模型自主审批或完整协作执行链证明，也不修改上文文本 smoke 的 unavailable 历史。
+Git backend 已存在但未真实 push；既有单次审批不构成后续容器或 live 执行授权。
+automation 已实现，S-tier 未配置。旧路线同预算对照、记忆消融和正式评测仍待完成，不因 MVP 文本 smoke 解锁。
+此前六份文档同步轮次未新增测试数量或 live 指标；历史测试数字仅属于各自记录轮次。
+此前 checks 补记轮次仅修订指定五份文档并记录上述已有网页实测，未重新运行 live 或修改代码，不 commit/push。
+本轮依据 automation、Web 与前端实现同步六份指定文档；未新增 live 结果，以上数字仍为历史证据。
+
+### 2026-11-24 01:08 自动化增量：上下文压缩终止性
+
+新增 9 项纯内存投影测试，**9 passed, 97 deselected in 0.17s / 0 skipped**，限定 Ruff/diff 通过。在现有角色/提交/路径校验前提下，证明历史上下文压缩最多减半 142 次、序列化 143 次，空文本元数据低于 6000 字符；不包含文件 I/O 耗时或其他两个循环。未构造工作台、创建 job 或调用 HTTP/审批，生产与规则未改；50 源文件扫描仍 8 MEDIUM，strict 未通过，完整 CLI/全套/浏览器/Docker/live 未执行。详见 [本轮证明与证据](plan.md#2026-11-24-0108-web-历史上下文压缩上界)。
+
+### 2026-11-24 00:08 自动化增量：路径负例拒绝边界
+
+两份测试补强绝对路径/Git remote 拒绝前的零文件打开、零后端调用断言，并覆盖 `/Users`、`/home` 下合成 `.py` 路径；定向 **210 passed in 0.34s / 0 skipped**，限定 Ruff/diff-check 通过。生产代码和 R8 规则未改，50 源文件扫描仍有 8 MEDIUM（R8×5/R7×3）；strict 代码阈值未通过，完整 hygiene/strict CLI 未运行。不能以排除整个测试目录消除告警；这是离线契约证据，不覆盖真实执行，见 [plan 本轮记录](plan.md#2026-11-24-0008-r8-负例拒绝边界补强)。
+
+### 23:08 自动化增量：移除离线测试的宿主脚本执行
+
+`tests/test_platform_tools.py` 将固定 bootstrap 的宿主执行改为快照字节、精确 argv 和完整 AST 契约断言；普通文件名与含空格文件名均覆盖，脚本内容不执行。定向 **187 passed in 0.25s / 0 skipped**；仓库限定 Ruff、diff-check 通过。50 个 Python 源文件扫描剩 **8 MEDIUM（R8×5、R7×3）**，R3 HIGH 已消除，普通/strict 代码阈值阻断 0/8；未运行完整 hygiene/strict CLI。实际同目录 import、`__main__`、argv 和 `-B` 行为仍需单独获批容器验收，不以合成成功结果替代。产品与安全规则不变，见 [plan 23:08](plan.md#2026-11-23-2308-bootstrap-离线契约收紧)。
+
+### 22:08 自动化增量：strict 测试契约静态审查
+
+产品/测试/规则不变；当前 50 个 Python 源文件 `scan_code` 得到 **9 项（1 HIGH / 8 MEDIUM）**，普通模式代码阈值阻断 1 项、strict 阈值阻断 9 项。未运行完整 hygiene/strict CLI，也未执行宿主 bootstrap。R3 固定测试 exec、五项路径/脱敏负例 R8 和三项带退出逻辑的 Web 循环 R7 已逐项定位；不把规则命中直接等同生产漏洞，不豁免或规避检查。限定 Ruff、旧 UI JS 语法、diff-check 通过；无 pytest/浏览器/Docker/live 新结果。见 [plan 22:08 审查与下一步](plan.md#2026-11-23-2208-strict-测试契约静态审查)。
+
+### 21:08 自动化增量：旧只读 UI 联合验收
+
+产品/测试不变；独立快照安全投影 **437 passed / 0 skipped**，真实 Chromium 两视口完成筛选、键盘详情与返回、异常报告拒绝及恢复。脚本 31 项断言通过（29 项浏览器、1 项导出、1 项仅 GET 日志检查）；最后一项不证明全局网络隔离。定向 Ruff/JS 通过，源码及文档测试期间稳定，浏览器/临时服务关闭。基点 `3633878` + dirty；完整视觉/无障碍、来源绑定、全套/strict 及 Docker/live 不在本轮验收范围，见 [plan 21:08 记录](plan.md#2026-11-23-2108-只读-ui-浏览器联合验收)。
+
+### 20:08 自动化增量：旧只读 UI 定向复验
+
+仅修复投影测试导入分组 I001，UI/导出器行为不变；独立快照 **437 passed / 0 skipped**，定向 Ruff 与 Node 语法通过，7 个输入哈希稳定。基点 `3633878` + dirty，未提交。详细实测及证据见 [plan 20:08 记录](plan.md#2026-11-23-2008-只读-ui-测试-lint-收尾)。该结果仅覆盖合成安全投影契约；浏览器联合验收、全套/strict、Docker/live 未在本轮执行，既有运行授权不继承。
+
+## 2026-11-23 旧 orchestrator 分解修复与真实协同复验（历史）
+
+用户授权修复并真实复验。旧分解请求单次重放复现 `unsupported_predicate`：schema 的 kind 原无枚举，运行时仅支持三种固定谓词；历史失败报告未保留模型回复，不能断言历史返回的具体内容。
+
+- 修复 `mas/orchestrator.py` 的 schema/prompt 契约，保持谓词校验严格；添加白名单诊断码，不回显模型未知谓词。竞标前强制存在精确匹配顶层 artifact 的子任务，阻止旧产物误验收。
+- 第一次修复后 live：**1/1 passed，9 calls，7273 tokens，23.020 s**。最终代码复验：**1/1 passed，9 calls，7210 tokens，18.418 s**；分解 1、竞标 4、worker 4。两次预算分别为 12 calls / 24000 tokens / 210 s 总运行上限，未循环重试。
+- 最终链路：分解 → notes.md 竞标并分给 worker_a → 读取/写入/子任务验收 → report.md 竞标并分给 worker_b → 读取/写入/子任务验收 → 白名单发布 → 顶层三项验收。实际最终文件为 `items: 2`。
+- 原始报告：`runs/collaboration-final-20261123/live.json`（含转录，保持本地）；可分享证据为会话 outputs 下 `collaboration-verified-summary.json`，含白名单轨迹及源码 SHA256，不含转录、密钥或环境。
+- 当前全套 **1395 passed / 4 skipped，30.80 s**；跳过的是 opt-in Docker，不能计为本轮 Docker 通过。修改文件 Ruff、仓库 strict robustness 通过；独立代码审查无剩余 blocker。
+- 这证明真实服务上的串行 Contract-Net 文件任务控制链，不证明并行加速、异构专家、Agent shell、语义完整性或多 Agent 胜过单 Agent。尚未提交、推送、合并；下一步是同预算多 Agent 对照，再做记忆消融。
+
+## 2026-11-23 较早状态（历史保留，已被上节覆盖）
+
+本节按用户提供的已完成实测与主代理复验事实同步；本次仅维护三份文档，不重新运行验收。
+下文旧 Status、§0.1、§3、§7、§9 及 D47 等历史记录全部保留；其中 Docker 未执行/BLOCKED、
+未做协同 live、优先继续 UI 边界检查等说法不再作为当前指引。详细证据边界见 `plan.md`
+同日当前状态与 `decisions.md` D48；未被本节覆盖的门禁仍有效。
+
+- **真实 Docker 已复验，但仅限 host-only 固定脚本边界。** 官方 Alpine 3.22 固定 digest 为
+  `sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f`。
+  初测 **3 passed / 1 failed**：旧 probe 将处于 DOWN 的 fallback tunnels 误报。
+  已改为精确名称与类型白名单、DOWN 且无地址、全路由表拒绝外部路由，并有 **60 项纯解析回归**。
+  主代理复验 **1393 passed，45.97 s**，其中包含 **4 项真实 Docker 测试**；Ruff、strict 检查通过。
+  这些不等于 Agent 已接入 shell、已证明逃逸安全或 PR2 已合并。
+- **协同 live 已调用一次，但顺序未验收通过。** HKGAI endpoint/model 匹配现有受保护配置；
+  新任务 `bench/tasks/collaboration_demo/01_count.md` 单次结果为 **calls=1、tokens=920、
+  time=4.131 s、crashed=false、decomposeerror、bid=0、worker=0**。
+  `crashed=false` 不等于任务或协同成功；不能自动再跑。原报告
+  `runs/collaboration-20261123/live.json` 保持私有，不暴露转录。
+- **真实历史 UI 与独立模拟分开。** `outputs/console/preview.html` 展示真实历史 **19/45**，
+  不是本次协同成绩；用户已确认 EvoMath 就是 EVO-MAS。
+  `outputs/collaboration-mock.html` 是独立的 **Planner → Solver → Reviewer → Finalizer** 模拟，
+  含一次回退，交互参考 AutoGen Studio 与 CrewAI sequential，不代表当前 orchestrator 实现或框架迁移。
+  浏览器实测 UI 筛选/详情、mock 三情景通过；**视觉审阅未完成**。
+- **当前下一步：** 优先补分解失败的脱敏可观测性，修复后先做离线回归，再经确认进行一次受控 live；
+  不自动重试，不继续循环堆 UI 边界测试。未提交、push 或 merge。
+- **本次维护范围：** 仅更新 `docs/HANDBOOK.md`、`docs/plan.md`、`docs/decisions.md`；
+  不读 `.env` 或原始日志、不写密钥、不改其他文件，不把提供的实测数字称为本次新跑的结果。
+
+### 历史状态快照（2026-11-21，原文保留）
+
+> **Status:** living document · v0.2 · 更新于 2026-11-21 · P2 文本基线已有历史证据；PR2 Docker BLOCKED（历史 daemon 可用，完整执行门禁待确认）；只读 UI 保留D40/D41限制；D42生产来源绑定仍为设计；D47文本间距专项浏览器89项通过（产品源码不变），最新实测见 plan D47；可信绑定与完整视觉/无障碍未收尾
 > **Team:** 2 people (Zhang Zicheng + teammate TBC) · broad shared ownership, no strict split
 > **Repository:** https://github.com/oran2e/evo-mas
 > **Course:** NLP final project · presentation week 13
@@ -18,6 +158,7 @@ below; duplicating it here would create two versions that drift apart.
 
 | I want to… | go to |
 |---|---|
+| run the current four-role collaboration MVP | [MVP.md](MVP.md)；架构 §19；本页顶部当前状态 |
 | understand *why* the project is framed this way | §1 Proposal, §2 Requirements decoded |
 | check a contract, schema or design decision | §3 → [`architecture.md`](architecture.md) |
 | know what to build next and when a phase is done | §4 → [`plan.md`](plan.md) |
@@ -36,6 +177,203 @@ Reading paths: **new teammate** → §1, §2, §3, §6, then `architecture.md`.
 Sheet 3.*
 
 > **TODO** — add a 3-minute onboarding note once a second member joins.
+
+### 0.1 旧路线实现 vs 目标（2026-11-19 历史快照）
+
+本节及下文 §3、§7 的未实现/阶段 gate 描述保留旧路线背景；新 platform 已实现的 JSON 记忆、
+角色工具和同进程 HITL 以顶部 MVP 状态及 [MVP.md](MVP.md) 为准。旧 Docker 阻塞状态的后续变化
+见上方 2026-11-23 host-only 记录；它不代替当前 MVP Python 宿主获批验收。
+
+**最新授权优先**：推进下一步，同时开展 UI 前端设计，主要设计手册同步开发。
+旧“不做前端 / CLI only”限制不再有效；不更换现有 Python / 原生 tool-call 框架。
+下文原始 proposal、路线图和历史决策保留其背景；如与本节及架构最新修订冲突，按最新修订执行。
+`SETTLED` 表示设计已决定，不代表功能已实现或验收已通过。
+
+| 能力 | 当前实现/证据 | 目标与未通过的门禁 |
+|---|---|---|
+| P1 / P2 文本执行 | harness、FakeLLM、原生工具循环、受限 fs 与独立文本谓词已实现 | 路径/cwd/预算不是 OS 隔离；完整 P2 尚未通过 |
+| 单 agent baseline | 历史 `edf2508`：19/45，231 calls，485,621 tokens，636.43 s；15 个公开开发任务 × 3 | 后续反馈对比须同预算；不是当前 HEAD 验收、独立 holdout 或增益 |
+| 隔离与审批 / PR2 | 宿主侧一次性审批、受限 Docker 及四项 opt-in 测试已有代码；2026-11-20 探测 daemon 可用，真实验收仍 **BLOCKED** | 获批准的本地 digest 镜像及完整执行门禁未确认；未执行容器，不接 Agent shell |
+| multi-agent | 路由与有界 Contract-Net，opt-in、默认关闭、串行 | 同预算 live gate：TCR 不降且时间降低；尚未通过，不预设加速 |
+| memory / evolution | 未实现，仍被前置 gate 阻挡 | 前序门禁后再做消融与防泄漏验证 |
+| 评测划分 | schema v2 族内分层，task-ID-disjoint；family 不互斥，template 未验证 | 公开开发池重新划分不是独立 holdout；需另建未参与开发的任务与冻结流程 |
+| 只读 UI | 四视图、schema 2 → UI schema 1 白名单导出、token 来源及指定数值未知语义已实现；D35/D36/D37 分别修复动效、指定文本配色与详情焦点；D38反向路径304项为历史；D39横滚两端58项为历史；D40拒绝导入门禁passed并固定未核验绑定警告；D41要求四项门禁各一次、允许重排，真实浏览器40项通过，实际范围见 plan D41 | D31 已补 repetition/crashed 未知语义；D32 补预算配置，D33 补评测协议八字段声明快照；可信绑定及完整视觉/无障碍审计待补；不宣称全量契约通过 |
+| 文档与 CI | 本手册和五份主要文档同步；历史测试数保留日期/commit | 每次核对具体 HEAD；历史 CI 或新增测试不能当作当前通过证据 |
+
+基线历史来源：`runs/review-20261119/baseline-live-main-configured.json`（本地私有证据，
+不直接发布）。本轮未重新运行baseline、Docker或远程CI；最新实际结果见plan D47。
+D47（11-21 13:08轮次）不改产品源码/测试；合成Chromium同时覆盖行高1.5/段后2em/字距.12em/
+词距.16em，320/701/1440四视图及详情15组合，审阅修订后89项通过。指定HTML文本裁剪、按钮/标签
+框内几何、搜索/筛选/Enter详情往返通过；原生控件字形、SVG、遮挡/clip-path和视觉审阅未覆盖。
+首轮83项证据保留，探针改进不称产品修复。UI437/排除Docker离线1329 passed，CI指定Ruff/JS/
+strict/diff通过，七项指纹与D46一致，浏览器/服务关闭。不代表完整WCAG/缩放或可信来源。
+下一步优先原生控件/图表独立可读性审阅；缺少可靠验证条件时停止，不重复间距矩阵或未审阅截图。
+以下D46及更早记录为历史。
+D46（11-21 12:08轮次）不改产品源码/测试；真实Chromium以纯合成报告检查320/390/1440四视图，
+46项断言通过，12组合无整页横向溢出。指定文本计算样式161样本最低对比度4.8237:1；另测详情
+Enter激活/焦点几何、3项路径拒绝与源码稳定。UI437/排除Docker离线1329 passed，CI指定Ruff、
+JS/strict/diff通过。浏览器与服务关闭，七项源码/测试指纹与D45一致。截图读取未返回可视内容，
+视觉审阅未完成；不代表完整WCAG/缩放/屏幕阅读器/跨引擎/真机或可信绑定。
+以下D45及更早记录为历史。
+D45（11-21 11:08轮次）仅补test_local_consistency.py中13个真实FD指定退出路径回归，首次通过，
+不修改CLI/UI/exporter/执行器。所有权计数与真实EBADF确认释放，覆盖中断传播与普通诊断脱敏；
+没有发现需修复的生产泄漏，不声称覆盖所有close/EINTR平台语义。完整实测见plan D45；
+本轮不启动浏览器，不将D44的40项计入本轮验收。永久unbound及运行门禁不变。
+以下D44及更早结果为历史。
+D44（11-21 10:11）收紧合成一致性CLI：root/run/commit参数各一次，同值/异值重复均在打开
+目录之前拒绝，空格/等号语法均覆盖；固定invalid JSON，不回显参数或路径。新增12回归先红后绿，
+含真实子进程；一致性81/UI437/排除Docker离线1316 passed，真实Chromium既有UI矩阵40项通过，
+浏览器/服务关闭、七项源码指纹稳定；CI指定Ruff/JS/strict/diff通过。UI/exporter/schema/执行器
+不变，永久unbound、非可信绑定；3633878 + dirty未提交。详见plan D44，完整视觉/无障碍仍待补。
+以下D43及更早结果为历史。
+D43（11-21 09:11）保留08:20–08:22已有verify_local_bundle.py及test_local_consistency.py，
+独立审阅/实测并同步六文档；不把既有源码归为本轮新实现。CLI仅检查固定合成目录中三个payload
+与sidecar字节摘要、外部run/commit声明一致性，始终trusted_origin=false/source_binding=unbound。
+不解析payload语义、不验证源码/实际执行、不是原子快照或完整防重放，不集成UI、不解锁gate。
+生产sidecar、受信启动器及签名渠道仍未实现；本轮一致性69、UI专项437、排除Docker离线1304
+passed，真实Chromium既有矩阵40项通过，浏览器/服务关闭；CI指定Ruff/JS/strict/diff通过。
+七项源码指纹稳定，3633878 + dirty未提交；完整明细及局限见plan D43。
+以下D42及更早结果为历史。
+D42（11-21 07:08）仅新增来源绑定分层设计，详见architecture §18.3.1：本地字节一致性不是
+可信来源，受信启动器必须实际执行固定快照，不能给任意报告补签。sidecar默认私有；签名渠道
+未选定，新验证器未实现，dirty工作树仍unbound。六份文档同步，产品源码及运行门禁不变。
+D41（11-21 06:08）要求baseline/docker/multi-agent/memory四项门禁各一次，拒绝空、遗漏、
+重复、未知及额外项；允许完整清单重排，不补造缺失项。新增8实例先红后绿；专项437、
+排除真实Docker离线1235 passed，真实Chromium两视口合成报告40项通过，浏览器/服务关闭。
+基点3633878 + dirty；仅改app.js和投影测试，不改exporter/schema/HTML/CSS/执行器。
+清单完整性不证明title/detail真实、签名或报告—commit可信绑定；截图视觉审阅仍未完成。
+以下D40及更早结果为历史。
+D40（11-21 05:08）拒绝浏览器直接输入的门禁passed，保留任务passed语义；Commit标为操作者
+声明，未核验绑定警告固定在HTML，报告备注标为不可信文本。新增13实例先红后绿，专项429、
+排除真实Docker离线1227 passed；真实Chromium两视口34项通过，浏览器/服务关闭、指纹一致。
+Ruff/JS/strict/diff通过；不改exporter/schema版本/CSS/执行器，不验证签名、工作树或可信绑定。
+门禁自由文本仍是声明，不能保证真实；完整视觉/无障碍和Docker/live门禁仍未完成。
+以下为历史结果。D39（11-21 03:08）不改产品源码：首次误判700px应溢出，24项后失败，保留证据；独立副本
+按响应式布局修正预期，五视口真实Chromium58项通过。701/390/320px横滚3/112/182px，
+1440/700px无需横滚；窄屏右端Tab原生揭示首列任务，详情返回和反向退出通过。
+本轮专项416、排除真实Docker离线1214 passed；Ruff/JS/strict通过，浏览器/服务关闭，
+源码指纹一致。几何采样不等于遮挡、轮廓颜色或完整WCAG；截图视觉审阅/可信绑定仍待补。
+
+2026-11-20 增量：`source.token_source` 仅接收 runner 固定来源枚举及 `unknown`，缺失不从
+backend 推断；UI schema 1 兼容旧投影缺字段并显示未知。提供方计量/保守预留的组合标签
+不能细分为纯 provider 实测。当前 gate 固定为待验收/阻断；不会因导入文件自动通过。
+D30 同日增量：summary calls/known_tokens/elapsed_s、task calls/elapsed_s 源字段缺失/null
+投影为 null，显示“未知”，显式零保留，不补猜；旧数字投影兼容，UI 直接缺字段仍拒绝。
+D30 当时 repetition/crashed 缺省仍为 0/false；后续 D31 改为缺失/null 保留未知，
+显式 0/false/true 保留，UI 增加崩溃未知标签和筛选，passed 不改写。
+D31 18:08 轮次专项 270、离线全套 1068 passed（显式排除真实 Docker）；Ruff、JS 语法、
+strict robustness 与 diff 检查通过。实际命令与边界见 plan D31 记录。
+现成真实浏览器使用合成报告完成 27 项断言，检查四视图、焦点、错误状态及窄屏；仅验证
+reduced-motion 媒体匹配，不等于完整动效/无障碍审计。截图已生成但未完成视觉审阅。
+D31 的 27 项含新增 13 项元数据标签、详情、筛选和拒绝路径；范围与结果见 plan D31。
+以上 270/1068/27 项为 D31 18:08 历史结果，不混作 D34 本轮验收。
+D32（19:08）专项 **357 passed**、离线全套 **1155 passed**（显式排除真实 Docker）；
+Ruff、JS 语法、strict robustness 与 diff 检查通过。预算合成报告真实浏览器 **16 项通过**，
+浏览器/服务已关闭，五个源码指纹收尾核对一致。基点 36338789f548dad8e514b3132ae8596dec7a2343
++ dirty 工作树；截图未完成视觉审阅，不代表干净 HEAD/CI、完整无障碍或 Docker/live 验收。
+上述为 D32 历史验收；本轮详细命令、证据和阻塞见 plan D36。
+D33 将 evaluation_protocol 的版本、策略、split、任务数及四项布尔声明投影为八字段快照；
+源缺失/null 保留未知，0/false 保留，已知 split 与来源冲突拒绝，不从任务列表补猜。
+旧投影整体缺协议/null 兼容，对象须八字段齐全；不透传 manifest 名称/哈希、seed、warnings
+或覆盖明细。不验证 manifest/任务绑定，不证明独立 holdout、防泄漏、泛化或门禁通过。
+D33（20:08）专项 **397 passed**、离线全套 **1195 passed**（显式排除真实 Docker），
+真实浏览器合成协议报告 **21 项通过**；Ruff/JS/strict/diff 通过，浏览器和服务关闭，五项源码
+指纹收尾一致。截图读取未返回可视内容，视觉审阅未完成；不是干净 HEAD/CI 或 Docker/live 验收。
+D34（21:08）修正布局轴方向键，专项 **399 passed**、离线全套 **1197 passed**（排除真实Docker），
+Ruff/JS/strict/diff通过；真实浏览器最终 **53 项通过**，浏览器/服务关闭、源码指纹一致。
+前两次fixture缺必填时间/切换动效时序失败已留证。预设reduce场景通过，动态切换立即取消
+已有过渡仍待修复；实际滚动位移未测、截图视觉审阅未完成。详细边界见plan D34。
+D35（22:08）在 reduce 下显式 transition:none，修复媒体变更后已有过渡存活；只改 CSS
+和一个静态回归。专项 **400 passed**、离线全套 **1198 passed**（排除真实 Docker），
+Ruff/JS/strict/diff通过，真实 Chromium **35 项通过**；桌面/窄屏各两轮暂停真实过渡后取消，
+并补实际 ArrowDown 滚动不切 tab。浏览器/服务关闭、源码指纹一致；截图视觉审阅仍未完成，
+不是完整 WCAG、可信报告绑定或 Docker/live 验收。具体证据/范围见 plan D35。
+D36 的 11-21 收尾只补独立验收，不改 UI/导出器/测试源码：保留旧窄屏点击失败证据，
+实际滚动并检查任务按钮完整位于视口且中心未遮挡后再真实点击，不强制触发 DOM click。
+11-21重新实测专项415、离线全套1213 passed（排除真实Docker），真实Chromium70项通过；
+Ruff/JS/strict/diff通过，浏览器/服务关闭、源码指纹一致；中性标签负对照修正及失败记录保留。
+实际命令见 plan 的 D36 收尾节；指定目标命中检查不等于完整焦点无遮挡或视觉审计。
+D37（11-21 01:08）修复701×844详情标题焦点外框约7px视口裁剪：8px scroll-margin加产品
+focus后nearest/instant滚动，一个结构守卫。修正探针后再次复现才修改产品，原失败证据保留。
+本轮修改后专项416、离线全套1214 passed（排除Docker），真实Chromium五视口134项通过；
+Ruff/JS/strict/diff通过，浏览器/服务关闭、指纹稳定。完整命令与采样局限见plan D37；
+截图视觉审阅、完整无障碍及可信绑定仍缺，不解锁运行门禁。
+D38（11-21 02:08）只扩展独立反向键盘验收，不改产品源码。首试漏掉真实容器停靠点，
+25项后断言失败，原证据保留；独立verified副本逐步验证Shift+Tab精确顺序及响应式反向轴循环，
+五视口真实Chromium304项通过。普通控件检查外框几何/九点命中，大tabpanel仅焦点样式/可见交集。
+本轮专项416、排除真实Docker的离线全套1214 passed，Ruff/JS/strict/diff通过；两轮浏览器/服务
+关闭，五项源码指纹稳定。基点3633878 + dirty；完整命令与局限见plan D38，不是干净HEAD/CI、
+模型或隔离验收。横滚两端、截图视觉审阅、完整无障碍与可信绑定仍缺，运行门禁不变。
+此前“未运行测试”的叙述仅对应 11-19 文档同步。
+
+### 0.2 只读 UI 信息架构与设计规范
+
+UI 是**实验结果浏览器，不是执行或审批面板**。计划采用原生 HTML/CSS/JavaScript，
+不引入前端框架、构建工具、第三方运行时、CDN 或远程字体，不改变 Python 后端框架。
+
+| 视图 | 只读内容 | 必须显式显示的边界 |
+|---|---|---|
+| overview | 报告来源、commit、backend、任务数、TCR、calls/tokens/time 摘要 | 历史证据与当前验收分开；fake/stub 不是模型能力；未知值不记为 0 |
+| task | 按任务 ID / family / 成败筛选，查看重复编号、耗时、计数及安全失败分类 | 无 prompt、转录、产物正文、原始错误或工具输出；无执行按钮 |
+| gates | baseline、PR2 Docker、multi-agent、memory 的状态与证据范围 | daemon unavailable = BLOCKED；没有证据就是待验证，不能从 UI 自行解锁 |
+| design | 当前实现/目标矩阵、设计约束、主要文档入口 | 相对文档链接是本地源码入口，不承诺正式站点可访问 |
+
+| 设计项 | 规范 |
+|---|---|
+| 配色 | 浅色背景、深色正文、teal 重点；D36 muted=#5c6b80、accent=#076e65，导航编号 opacity=1；正常文本目标 ≥4.5:1，指定样本验收不等于完整审计，不单靠颜色表达状态 |
+| 层级 | 先来源/状态，再指标，再任务细节；表格标题、单位与空值说明明确 |
+| 键盘与焦点 | 语义化控件、可见 `:focus-visible`；D34：≤700px 左右键切 tab、>700px 上下键切 tab，Home/End 与循环有效；非布局轴键保留默认行为，Tab 可离开 |
+| 动效 | 尊重 `prefers-reduced-motion`；D35 在 reduce 下显式 transition:none，媒体变更应用后取消按钮/链接已有过渡；无闪烁或自动滚动 |
+| 响应式 | 窄屏单列、宽屏分区；长 ID 可换行，表格局部滚动，不使整页横向溢出 |
+| 状态反馈 | loading / 空报告 / 无筛选结果 / 文件缺失 / schema 不兼容分别说明，不回退到伪造数据 |
+
+### 0.3 数据与安全边界
+
+目标数据流：`bench/runner.py schema 2 report → scripts/export_ui_report.py → ui/report.json → 四视图`。
+导出命令（导出器完成后的接口约定，从项目 root 执行）：
+
+```bash
+python scripts/export_ui_report.py --report <report.json> --out ui/report.json --commit <SHA>
+```
+
+- 仅接受 schema 2 报告；白名单逐字段、含嵌套字段投影，不复制整个报告再删除少数敏感字段。
+  输出限于审阅后的来源标记、预算/协议摘要、数值聚合及任务 ID/family/repeat/成败/安全分类等。
+  来源 `<SHA>` 必须对应报告所用代码；导出时间与源码提交都不是新的运行验收。
+- 不导出凭据、环境变量、绝对本机路径、prompt、完整 transcript/trajectory、工具参数/输出、
+  产物正文、预期答案和原始异常。白名单字符串仍须校验、限长，失败分类使用安全枚举。
+- 保留未知/null 与 token 来源，不将 provider、保守预留、synthetic 混作同类证据。
+  gate 状态须有显式证据来源；原报告未提供的状态不得推断为通过。
+- 浏览器只读取同源静态投影；无执行/审批 HTTP API，无上传、模型调用或任意路径/URL 报告加载。
+  所有数据视作不可信文本安全渲染，不使用报告字符串拼接 HTML 或可执行脚本。
+- 原始 `runs/` 报告不公开；gitignore 不是服务访问控制。正式发布前复查 `ui/` 的内容及符号链接，
+  只发布审核后的静态文件与白名单数据，不托管项目 root。
+
+推荐预览（仍从项目 root 执行，但只 serve `ui/`）：
+
+```bash
+python -m http.server 8765 --bind 127.0.0.1 --directory ui
+```
+
+仅开发本地联查源码文档时允许临时使用：
+
+```bash
+python -m http.server 8765 --bind 127.0.0.1
+```
+
+root 预览时 UI 入口为 `/ui/`，会同时暴露仓库可读取文件，**不推荐常态使用或公开托管**。
+UI 中 `../docs/HANDBOOK.md` 等相对链接仅表示本地源码入口；仅 serve `ui/` 时无法访问，
+正式发布也需另行发布手册并配置链接，不能通过扩大静态服务根目录解决。
+
+### 0.4 与开发同步的 checklist
+
+- [ ] 代码变更后核对本节“当前实现 vs 目标”，区分已实现、待验证、blocked、历史证据。
+- [ ] 四视图、schema 2 字段白名单和错误/空值状态与实现保持一致，未实现的功能继续标目标。
+- [ ] 离线检查导出字段/未知值/恶意文本，确认无凭据、转录、原始工具输出或执行审批接口。
+- [ ] 实测键盘 focus、reduced motion 与窄屏布局，记录实际检查范围，不虚报测试数。
+- [ ] README 入口、architecture 契约、plan 门禁、decisions 变更、DEV_PROMPT 交接同步。
+- [ ] 单独检查 PR2 真实 Docker 证据；opt-in tests 新增、mock 通过或 skip 均不解除 BLOCKED。
+- [ ] 发布仅审核后的 `ui/`；文档相对链接标为本地源码入口，手册单独发布。
+- [ ] 验收数字附运行/commit 来源；保持 `edf2508` 历史数字不冒充当前结果；提交/push 需另行授权。
 
 ---
 
@@ -83,9 +421,11 @@ and goes in the report — see §8.4.
 timeout degradation, per-agent memory and private sandboxes, search / filesystem / code
 execution / git, a metrics harness, and a written architecture + performance report.
 
-**Explicit non-goals:** elaborate frontend (spec: *no extra credit*), PDF/DOCX/PPT parsing or
-generation (spec: `.md` / `.txt` only), model fine-tuning, OpenAI/Anthropic APIs (prohibited),
-and free-form multi-agent debate as a coordination mechanism.
+**当前范围修订（2026-11-19）：** 原先前端不计分、CLI-only 的取舍保留为历史背景，
+不再禁止前端。新增 §0.2 的轻量只读静态 UI，服务实验可追溯与设计沟通，不宣称它提高 TCR。
+复杂交互产品、执行/审批 Web API 仍不在本轮范围。其他非目标保持：PDF/DOCX/PPT 解析或生成、
+模型微调、OpenAI/Anthropic 服务调用，以及以自由多 agent 辩论作为控制机制。
+`.md` / `.txt` 限制针对 Agent 文档产物，不禁止 UI 的 HTML/CSS/JS 或证据 JSON。
 
 ### 1.5 Success criteria
 
@@ -108,7 +448,7 @@ What the spec says is not what the grader sees. This table drives every priority
 | Communication topologies (§2.1) | compliance | message bus with 1:1 and group *views*; views are not the control plane |
 | Memory & isolation (§2.2) | compliance + report | SQLite lesson table + per-agent cwd/sandbox; ablation to prove the claim |
 | Action space (§2.3) | compliance | 4 tools, all with timeout, output cap and `ok=False` on failure |
-| User Interface (§2.5) | **zero** | CLI only |
+| User Interface (§2.5) | 课程不额外计分；最新用户已授权 | CLI 执行 + 并行开发静态只读 UI，非执行控制面 |
 | PDF / DOCX / PPT (§2.4) | **zero, prohibited** | markdown and plain text only |
 | Commit history | **compliance risk** | daily commits from day 1; screenshots kept in `docs/commits/` |
 
@@ -135,6 +475,10 @@ concurrency above ~4 queues. Neither can be fixed at the end.
 ---
 
 ## 3. System architecture — SETTLED (detail: `architecture.md`)
+
+> §3 原始拓扑、工具和 memory/HITL 合约是目标，不代表当前实现。目录/cwd/rlimits 不是
+> OS 隔离；当前 multi-agent 串行、默认关闭；Docker 真实验收 blocked，memory 未实现。
+> 当前边界见 §0.1 及 `architecture.md` §16–§18；只读 UI 不接执行控制面。
 
 ### 3.1 Design principles
 
@@ -205,13 +549,24 @@ Every auto-decision lands in `runs/<id>/decisions.log` and surfaces in the repor
 | D5 | memory ships only if ablation Δ > 0 | otherwise "evolution" is an unfalsifiable claim | Phase 4 gate | yes |
 | D6 | own orchestration, no LangGraph/AutoGen | the graded artefact *is* the routing logic; frameworks hide it and lose context control | project scope | yes |
 
+历史 D3 的 subprocess 隔离表述已纠正：仅为故障/预算控制，不能当作 OS 安全边界。
+最新 D28（2026-11-19）取代 D27 的“不做前端”部分，授权只读 UI 与手册并行；
+不换 Python 框架、先隔离审批再 multi-agent/memory 的门禁保持。详见 `decisions.md`。
+D29（11-20）补 token_source 封闭来源投影；D30（同日）区分指定遥测的未知与零；
+D31 保留 repetition/crashed 的未知，补独立筛选和详情/可访问名称。旧数字/布尔投影兼容，
+真实浏览器合成数据检查与模型/隔离证据严格分开。
+D46（11-21）单列320/390/1440视口重排、指定文本计算对比度及详情焦点几何；不将截图生成、
+局部通过或工具点击中断混称完整视觉/WCAG验收或产品修复，实际结果见plan D46。
 New decisions go here with a date. Do not silently change a SETTLED row.
 
 ---
 
 ## 4. Execution plan — SETTLED (detail: `plan.md`)
 
-Eight phases, top to bottom, **each with a gate**. Do not start phase N+1 until phase N is green.
+Eight phases, top to bottom, **each with a gate**. 运行能力不得越过前置 gate；
+只读 UI / 文档是已授权的并行工作，不要求等 Docker 恢复，也不解锁后续运行能力。
+下表是原始阶段目标，5/12-task 数量不是当前验收协议；目前公开开发池为 15 个任务，
+最新执行顺序和真实证据以 `plan.md` 为准。
 
 | phase | work | gate |
 |---|---|---|
@@ -234,6 +589,9 @@ editing the same file at the same time) · **daily commits from both people, fro
 ---
 
 ## 5. Roadmap
+
+> 下表保留 2026-11-05 相对周计划的历史快照，不是当前完成状态；其中 W1 harness TODO
+> 已过时，当前实现见 §0.1。新增只读 UI/文档并行线不更改冻结与运行门禁。
 
 > **Dates deferred (decision 2026-11-05).** The spec references a week-13 presentation, a Test
 > Set released 3 weeks before the deadline, and a report due after week 13, which does not
@@ -270,8 +628,8 @@ no new features, no "one more agent". Only changes that move a measured number.
 2. pick the single next unchecked item in the current phase (docs/plan.md)
 3. implement only that item
 4. run `python -m bench.runner` (or the unit test for the module)
-5. commit with a conventional message; push
-6. append one line to docs/decisions.md if a judgement call was made
+5. 同步主要设计手册；报告实际检查结果，commit / push 仅在获得明确授权后执行
+6. 若设计决策变化，在 docs/decisions.md 追加日期与依据
 ```
 
 A day with no commit is a day of missing evidence. Commit history is graded and **cannot be
@@ -298,7 +656,8 @@ commit; no `misc` or `wip` on `main`.
 - The HKGAI key lives only in `.env` (gitignored). `.env.example` is the committed template.
 - Never echo the key in logs, prompts, screenshots, or commit messages. **Rotate at project end.**
 - `runs/`, `logs/`, `.workbuddy/` are gitignored; generated artifacts are not deliverables.
-- Only `.md` / `.txt` output from the system. No PDF/DOCX/PPT anywhere in the pipeline.
+- Agent 文档产物仅 `.md` / `.txt`，不处理 PDF/DOCX/PPT；静态 UI 与白名单 JSON 是展示/证据层。
+- 文档维护不读取 `.env`；UI 不输出凭据、转录或原始工具输出，发布边界见 §0.3。
 
 ### 6.5 Two-person team — SETTLED
 
@@ -342,10 +701,12 @@ and activate automatically as files land. Run locally before pushing:
 
 ```bash
 python scripts/robustness_check.py     # from the Test Set freeze onward: --strict
-gh run list --limit 5
+gh run list --commit "$(git rev-parse HEAD)" --limit 5
 ```
 
-A phase is not "done" until CI is green. Full findings: [`robustness.md`](robustness.md).
+A phase is not "done" until CI is green. 必须核对具体 HEAD，历史 CI 不能替代当前检查；
+CI 通过也不替代真实 Docker 验收或 live 实验 gate。本次同步未查询远程 CI。
+Full findings: [`robustness.md`](robustness.md).
 
 ---
 
@@ -358,8 +719,9 @@ A phase is not "done" until CI is green. Full findings: [`robustness.md`](robust
 | 3 | System Architecture Document | [`architecture.md`](architecture.md) + `HANDBOOK.md` §3 | draft v0 |
 | 4 | Test Results & Performance Report | `docs/report.md` | **TODO** — skeleton in §8 |
 | 5 | Week-13 presentation | `docs/slides/` | **TODO** |
-| 6 | Working codebase with tools, memory, sandbox | `mas/`, `bench/` | **TODO** — Phase 1 next |
-| 7 | Metric evidence (`runs/*/report.json`) | gitignored, referenced by report | **TODO** |
+| 6 | Working codebase with tools, memory, sandbox | `mas/`, `bench/` | P1/P2 文本能力已实现；Docker blocked；memory 未实现 |
+| 7 | Metric evidence (`runs/*/report.json`) | gitignored, referenced by report | 已有历史 baseline；不代表当前 HEAD 验收 |
+| 8 | 只读实验控制台与同步手册 | `ui/`、本手册及五份主要文档 | 11-21 D41 补四项门禁清单完整性校验，实际验收范围见 plan D41；D40拒绝passed和固定警告保留；可信绑定及完整视觉/无障碍审计待完成 |
 
 Commit-history screenshots: capture `git log --oneline --graph --all` with dates at W3, W6 and
 submission, plus `git shortlog -sn` to show both authors. Keep raw PNGs in `docs/commits/`
@@ -441,12 +803,18 @@ say so — a measured negative result is stronger than a claimed positive one.
 | Q6 | τ_high / τ_low initial values? | open — P5 |
 | Q7 | Second member's name and GitHub handle | open — needed for §7 commit-history evidence |
 
-**Next three actions, in order**
+**当前下一步（2026-11-20，替代旧“从 Phase 1 开始”指引）**
 
-1. Land CI/CD + the robustness review (`docs/robustness.md`), confirm the first Actions run is green.
-2. Start Phase 1: `llm.py` (budget accounting + `FakeLLM`) → `bus.py` → `bench/runner.py` with
-   one stub task, until `python -m bench.runner` prints `1/1 passed`.
-3. Both people commit and push continuously; do not batch.
+1. PR2 的四项 opt-in 测试入口已存在，daemon 已可用；确认获批准的本地 digest 镜像与完整
+   执行门禁后才可执行，当前仍 BLOCKED，不能拿 mock/skip 充当隔离通过。
+2. repetition/crashed 未知语义已由 D31 修订；D32 补八字段预算配置白名单和只读展示，
+   源缺失/null 为未知，零/false 保留，旧投影整体缺 budget 兼容。配置不证明审批/执行有效性，
+   未含时间预算，不足以证明同预算；D33 已补评测协议最小白名单，下一增量优先独立视觉/无障碍审查。
+   已完成合成报告的真实浏览器检查，后续补视觉/无障碍审阅；只用现成工具，不自动安装软件。
+3. baseline 反馈对比和后续 multi-agent / memory 继续服从预算、授权与前置 gate；
+   记录实际证据，不预写新通过数。提交和 push 另行授权，文档任务本身不执行。
+
+历史 2026-11-05 的“先建 CI / P1”指引已被当前实现状态取代，其规划背景保留于 §5。
 
 ---
 
@@ -473,7 +841,7 @@ never fan out more than ~4 concurrent calls; a 40-call run costs ~60 s of pure m
 | `docs/HANDBOOK.md` | **this file** — hub, proposal, process, deliverables, report skeleton | process |
 | `docs/architecture.md` | contracts, schemas, topology, probe results | **technical** |
 | `docs/plan.md` | phases, gates, research findings | **schedule** |
-| `docs/decisions.md` | chronological decision log (D0–D14) | history |
+| `docs/decisions.md` | chronological decision log（含 D28 最新授权修订） | history |
 | `docs/robustness.md` | robustness review, findings, CI coverage map | **technical review** |
 | `scripts/robustness_check.py` | machine-enforceable robustness rules | **gate** |
 | `.github/workflows/ci.yml` | verify + deliver jobs | **gate** |
