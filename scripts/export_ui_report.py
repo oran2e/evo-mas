@@ -1,4 +1,4 @@
-"""将 schema2 bench 报告投影为 UI schema1；不导入 runner，不读取环境配置。"""
+"""Project schema2 bench reports into UI schema1 without importing the runner or reading environment configuration."""
 from __future__ import annotations
 
 import argparse
@@ -70,7 +70,7 @@ def duration(value):
 
 
 def optional_value(record, key, validator):
-    """缺失/null 表示未提供遥测；显式零/false 经过严格校验后保留。"""
+    """Missing/null means telemetry was not provided; preserve explicit zero/false after strict validation."""
     value = record.get(key)
     return None if value is None else validator(value)
 
@@ -91,7 +91,7 @@ def commit_value(value):
 
 
 def timestamp(value):
-    # 限定日期时间语法，避免 fromisoformat 接受任意单字符分隔符后被透传。
+    # Restrict datetime syntax so arbitrary single-character separators accepted by fromisoformat are not passed through.
     require(type(value) is str and re.fullmatch(
         r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
         r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])?", value))
@@ -135,7 +135,7 @@ def project_task(raw):
 
 
 def project_budget(raw):
-    """仅投影报告声明的配置；不补 runner 默认值，也不证明执行门禁。"""
+    """Project only the configuration declared by the report; do not fill in runner defaults or attest to execution gates."""
     raw = {} if raw is None else object_value(raw)
     result = {key: optional_value(raw, key, count) for key in (
         "max_turns", "max_calls", "max_tokens", "max_repairs", "max_output_tokens", "stall_limit",
@@ -152,7 +152,7 @@ def protocol_version(value):
 
 
 def project_protocol(raw, source_split):
-    """仅展示已支持协议的声明；不读取 manifest、不推断或认证隔离性质。"""
+    """Display only declarations for supported protocols; do not read manifests or infer or certify isolation properties."""
     raw = {} if raw is None else object_value(raw)
     result = {
         "schema_version": optional_value(raw, "schema_version", protocol_version),
@@ -169,13 +169,13 @@ def project_protocol(raw, source_split):
 
 
 def project_report(raw, commit):
-    """只构造显式列出的字段，不复制任何报告自由文本或嵌套遥测。"""
+    """Construct only explicitly listed fields; do not copy report free text or nested telemetry."""
     raw = object_value(raw)
     require(type(raw.get("schema_version")) is int and raw["schema_version"] == 2)
     source = {
         "commit": commit_value(commit),
         "backend": enum(raw.get("backend"), BACKENDS),
-        # 缺失来源不由 backend 推断；仅允许 runner 的固定标签与 unknown。
+        # Do not infer missing provenance from backend; allow only fixed runner labels and unknown.
         "token_source": enum(raw.get("token_source", "unknown"), TOKEN_SOURCES),
         "split": enum(raw.get("split"), SPLITS),
         "started_at": timestamp(raw.get("started_at")),
@@ -247,7 +247,7 @@ def read_report(path):
     path = Path(path)
     before = path.lstat()
     require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_REPORT_BYTES)
-    # 不跟随末级符号链接；非阻塞打开避免检查后被替换为 FIFO 时挂起。
+    # Do not follow the final symlink; open nonblocking to avoid hanging if the file is replaced with a FIFO after checking.
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as stream:
         opened = os.fstat(stream.fileno())
@@ -260,6 +260,11 @@ def read_report(path):
 
 
 def atomic_write(path, data):
+    """Replace in a trusted, stable directory tree; ancestor identities are not pinned.
+
+    Final-component checks do not reject symlink ancestors or protect against
+    concurrent directory replacement. File fsync does not imply directory durability.
+    """
     path = Path(path)
     try:
         target = path.lstat()
@@ -277,6 +282,8 @@ def atomic_write(path, data):
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temporary, path)
+        # Replacement consumes our temporary file; the old path may now belong to someone else.
+        temporary = None
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
@@ -287,11 +294,23 @@ class SafeArgumentParser(argparse.ArgumentParser):
         raise ReportError()
 
 
+class SingleValueAction(argparse.Action):
+    """Reject repeated options before inspecting any input or output file."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if hasattr(namespace, self.dest):
+            raise ReportError()
+        setattr(namespace, self.dest, values)
+
+
 def main(argv=None):
     parser = SafeArgumentParser(prog="export_ui_report.py", description=__doc__, allow_abbrev=False)
-    parser.add_argument("--report", required=True, help="schema2 普通 JSON 文件，不接受符号链接")
-    parser.add_argument("--out", required=True, help="显式指定输出文件，允许原子覆盖")
-    parser.add_argument("--commit", required=True, help="操作者提供的 40 位十六进制提交标识，非签名证据")
+    parser.add_argument("--report", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
+                        help="schema2 普通 JSON 文件，文件本身不接受符号链接；父目录及祖先须可信且稳定")
+    parser.add_argument("--out", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
+                        help="显式指定输出文件，允许原子覆盖；父目录及祖先须可信且稳定，不保证目录竞态或断电持久性")
+    parser.add_argument("--commit", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
+                        help="操作者提供的 40 位十六进制提交标识，非签名证据")
     try:
         args = parser.parse_args(argv)
         commit = commit_value(args.commit)
@@ -302,7 +321,7 @@ def main(argv=None):
         projected = project_report(read_report(report_path), commit)
         atomic_write(out_path, projected)
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
-        # JSON、路径、系统异常及 argparse 错误均不回显用户内容或异常详情。
+        # JSON, path, system, and argparse errors must not echo user content or exception details.
         print(ERROR_MESSAGE, file=sys.stderr)
         return 1
     return 0

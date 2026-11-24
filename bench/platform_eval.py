@@ -1,20 +1,20 @@
-"""宿主 manifest 驱动的 development 评测；不是 official/closed 基准。
+"""Host-manifest-driven development evaluation; not an official/closed benchmark.
 
-在项目根目录运行（输出目录必须不存在）：
+Run from the project root (the output directory must not exist):
     python -m bench.platform_eval --manifest /tmp/dev.json --output /tmp/eval-fake
     python -m bench.platform_eval --manifest /tmp/dev.json --output /tmp/eval-live \
         --backend live --allow-live --env-file /absolute/path/to/.env \
         --max-calls 24 --max-tokens 200000 --seconds 120
 
-manifest 最小格式（train_tasks 可省略；id 在两个 split 中全局唯一）：
+Minimal manifest (train_tasks is optional; IDs must be unique across both splits):
     {"scope":"development","official":false,
-     "tasks":[{"id":"eval-1","goal":"在 result.md 写出验收说明",
-               "checks":[{"path":"result.md","contains":"验收"}]}],
+     "tasks":[{"id":"eval-1","goal":"Write acceptance notes in result.md",
+               "checks":[{"path":"result.md","contains":"acceptance"}]}],
      "train_tasks":[]}
 
-path 是最终提交的 artifact/files 的原始文件名，仅支持工作区平面 .md 文件。
-contains 是非空、大小写敏感的字面子串，不执行脚本或正则，不接受模型自报。
-FakeLLM 按 checks 构造答案，仅验证 harness，所有结果均标 synthetic。
+path is the original filename of a final artifact/files entry; only top-level .md files are supported.
+contains is a nonempty, case-sensitive literal substring; no scripts, regexes, or model self-reports.
+FakeLLM constructs answers from checks to validate only the harness; all results are marked synthetic.
 """
 from __future__ import annotations
 
@@ -126,14 +126,14 @@ def configure_session(session, mode):
     allowed = {"fs_read", "fs_write", "fs_list", "finish", "ask_human"}
     if mode != "single":
         allowed.update(("delegate", "message"))
-    # 受信宿主缩减现有权限；运行时 _execute 同样检查，不能靠伪造 tool call 绕过。
+    # The trusted host narrows permissions; runtime _execute checks also reject forged tool calls.
     for agent, profile in session.profiles.items():
         session.profiles[agent] = replace(
             profile, tools=tuple(name for name in profile.tools if name in allowed))
 
 
 def verify_final(session, task):
-    # 最终 verifier 在 run 返回之前调用；复用运行时的最终候选及安全完整字节读取。
+    # Called before run returns; reuse the runtime final candidate and safe full-byte reads.
     candidate = session._final
     failed = [{"path": c["path"], "passed": False} for c in task["checks"]]
     if not candidate:
@@ -211,7 +211,7 @@ def run_task(task, mode, root, limits, llm_factory, *, synthetic, memory_root=No
                                "不能执行 Python/Git 或访问网络；无人参与交互。")
         result = session.run(goal, agent="coder" if mode == "single" else "coordinator",
                              verifier=verifier)
-    except Exception:  # noqa: BLE001 — 宿主异常统一脱敏，失败任务仍保留在评测分母。
+    except Exception:  # noqa: BLE001 — Sanitize host exceptions; failed tasks remain in the evaluation denominator.
         result["error"] = "HARNESS_ERROR"
     elapsed = time.monotonic() - started
     completed = (result["status"] == "completed" and result["passed"] is True

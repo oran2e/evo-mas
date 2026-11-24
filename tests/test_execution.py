@@ -1,4 +1,4 @@
-"""验证宿主 API 和 Docker 命令约束；mock 不构成 OS 隔离验收。"""
+"""Verify host API and Docker command constraints; mocks do not establish OS isolation."""
 import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor

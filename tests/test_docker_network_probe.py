@@ -1,4 +1,4 @@
-"""纯解析回归：无需 Docker、环境开关或网络，不继承集成模块的 skip 标记。"""
+"""Parser-only regressions: no Docker, environment switches, or network; do not inherit integration-module skip markers."""
 import pytest
 from test_execution_docker import _assert_isolated_network
 
@@ -13,7 +13,7 @@ _ROUTE4 = ("local 127.0.0.0/8 dev lo table local scope host src 127.0.0.1\n"
            "local 127.0.0.1 dev lo table local scope host src 127.0.0.1\n"
            "broadcast 127.255.255.255 dev lo table local scope link src 127.0.0.1\n")
 _ROUTE6 = "local ::1 dev lo table local metric 0\n"
-# 独立列出实测的名称/类型，防止直接复用实现白名单掩盖误改。
+# Independently list observed names/types so reusing the implementation allowlist cannot conceal accidental changes.
 _FALLBACKS = [
     ("tunl0", "ipip"), ("gre0", "gre"), ("gretap0", "ether"), ("erspan0", "ether"),
     ("ip_vti0", "ipip"), ("ip6_vti0", "tunnel6"), ("sit0", "sit"),

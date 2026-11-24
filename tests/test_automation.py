@@ -1,4 +1,4 @@
-"""持久化、重启与周期调度的离线回归。"""
+"""Offline regressions for persistence, restart, and periodic scheduling."""
 import json
 import os
 
@@ -254,7 +254,7 @@ def test_automation_checks_are_independent_job_snapshots(tmp_path, trigger):
         assert store.snapshot()["jobs"][0]["checks"] == [original]
 
         store.status(first["id"], "completed")
-        # 模拟后续配置变更，确认历史任务保留触发时的检查条件。
+        # Simulate a later configuration change and verify that historical jobs retain the checks in effect when triggered.
         updated = store.snapshot()
         updated["automations"][0]["checks"][0]["contains"] = "新结果"
         updated["automations"][0]["checks"].append(

@@ -1,4 +1,4 @@
-"""宿主私有队列；仅恢复配置和历史，绝不恢复执行栈、审批或工具副作用。"""
+"""Host-private queue; restore only configuration and history, never execution stacks, approvals, or tool side effects."""
 from __future__ import annotations
 
 import copy
@@ -24,7 +24,7 @@ MAX_STATE_BYTES = 8 * 1024 * 1024
 
 
 class QueueError(ValueError):
-    """可向客户端返回的固定错误码。"""
+    """Fixed error codes that may be returned to clients."""
 
 
 def fields(value, expected):
@@ -115,7 +115,7 @@ def strict_json(data):
 
 
 def private_directory(path):
-    """逐级 no-follow；最终目录只允许当前宿主用户读写。"""
+    """Do not follow links in any path component; only the current host user may read or write the final directory."""
     path = Path(path).absolute()
     if ".." in path.parts or path == Path(path.anchor):
         raise QueueError("INVALID_PRIVATE_ROOT")
@@ -140,7 +140,7 @@ def private_directory(path):
 
 
 class AutomationStore:
-    """一个服务独占一个目录；所有更新在锁内先落盘，再发布到内存。"""
+    """One service exclusively owns one directory; persist every update under the lock before publishing it to memory."""
 
     def __init__(self, root, *, clock=time.time):
         self.root = Path(root).absolute()
@@ -314,7 +314,7 @@ class AutomationStore:
             return identity
 
     def tick(self):
-        """服务线程每次至多为每项产生一个任务，跳过错过的周期。"""
+        """The service thread creates at most one job per item on each pass, skipping missed intervals."""
         with self.lock:
             data, changed, now = self.snapshot(), False, self.clock()
             for item in data["automations"]:

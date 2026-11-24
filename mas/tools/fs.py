@@ -1,4 +1,4 @@
-"""仅在工作目录内读写文本；不提供 OS 沙箱或 TOCTOU 安全边界。"""
+"""Read and write text only within the working directory; provides neither an OS sandbox nor a TOCTOU security boundary."""
 from __future__ import annotations
 
 import json

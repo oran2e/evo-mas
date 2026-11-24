@@ -1,4 +1,4 @@
-"""只用假网络/执行/发布后端；不执行 Docker、不访问网络、不读取真实凭据。"""
+"""Use only fake network/execution/publication backends; do not run Docker, access the network, or read real credentials."""
 import ast
 import hashlib
 import http.client
@@ -29,7 +29,7 @@ BOOTSTRAP = ('import sys,runpy; sys.path.insert(0,"/work"); '
 
 @pytest.fixture
 def workspace():
-    # 不使用项目 conftest 的持久化 runs 目录，也不修改其他项目文件。
+    # Do not use the persistent runs directory from the project conftest or modify other project files.
     with tempfile.TemporaryDirectory(prefix="mas-platform-test-") as temporary:
         yield Path(temporary).resolve()
 
@@ -293,7 +293,7 @@ def test_runner_exact_request_snapshot_and_stdout_writeback(source, capsys):
 
 @pytest.mark.parametrize("script", ["test.py", "test with spaces.py"])
 def test_runner_bootstrap_snapshot_and_argv_contract(workspace, script):
-    # 内容仅作为审批快照数据；离线测试不得执行脚本。真实 import 行为须独立容器验收。
+    # Contents are approval snapshot data only; offline tests must not execute scripts. Real import behavior needs separate container acceptance tests.
     inputs = {
         "solution.py": b"ANSWER = 42\n",
         script: b"raise AssertionError('snapshot script must not run on the host')\n",
@@ -309,7 +309,7 @@ def test_runner_bootstrap_snapshot_and_argv_contract(workspace, script):
             assert request.input_root != workspace
             assert request.argv == ("/usr/local/bin/python3", "-I", "-B", "-c",
                                     BOOTSTRAP, "/work/" + script)
-            # 只解析实际请求中的固定源码，逐项约束 import、路径与 argv 的 AST。
+            # Parse only the fixed source in the actual request, checking imports, paths, and argv individually in the AST.
             tree = ast.parse(request.argv[4])
             expected = ast.Module(body=[
                 ast.Import(names=[ast.alias(name="sys"), ast.alias(name="runpy")]),

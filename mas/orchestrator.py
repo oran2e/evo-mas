@@ -145,8 +145,8 @@ def route(
     ``TCR_multi >= TCR_base`` and ``Time_multi < Time_base``.
     """
     # Heuristic markers for genuine parallelism.
-    # ``并`` is deliberately excluded — it appears in sequential goals like
-    # "计算...并将结果写入" far more often than in genuine parallel instructions.
+    # The Chinese conjunction bing (U+5E76, "and") is deliberately excluded; it occurs in sequential goals like
+    # "calculate ... and write the result" far more often than in genuine parallel instructions.
     parallel_markers = ("分别", "各自", "同时", "两条", "两个文件", "两个产物")
     multi_artifact_markers = ("以及", "并写出", "再写")
     if any(marker in goal for marker in parallel_markers):
@@ -368,12 +368,12 @@ class OrchestratorResult:
     elapsed_s: float = 0.0
     trace: list[dict[str, Any]] = field(default_factory=list)
     crashed: bool = False
-    # runner 应先展开 telemetry，再以编排器顶层字段覆盖同名元数据。
+    # The runner should expand telemetry first, then overwrite matching metadata with top-level orchestrator fields.
     telemetry: dict[str, Any] = field(default_factory=dict)
 
 
 def _bounded_transcript(messages: list[dict]) -> list[dict]:
-    """仅保留当前阶段最近的消息，限制消息数及序列化字节数。"""
+    """Retain only the latest messages from the current phase, bounding both message count and serialized byte size."""
     bounded = []
     remaining = 128_000 - 2
     for message in reversed(messages[-128:]):
@@ -444,7 +444,7 @@ def run_orchestrated(
             telemetry=copy.deepcopy(result),
         )
 
-    # fan_out 是路由标签；当前按顺序执行独立子任务，不提供并行调度。
+    # fan_out is a routing label; independent subtasks currently run sequentially, without parallel scheduling.
     trace: list[dict[str, Any]] = []
     subtask_results: list[dict[str, Any]] = []
     counts = {"decompose": 0, "bid": 0, "worker": 0}
@@ -591,7 +591,7 @@ def run_orchestrated(
             raise DecomposeError("file and directory paths collide")
         if sum(st.artifact == artifact for st in subtasks) != 1:
             raise DecomposeError("exact top-level artifact required", code="missing_final_artifact")
-        # 完整读取后才允许竞标/执行，避免截断输入或执行到一半才发现非法分解。
+        # Read everything before bidding or execution to avoid truncated input or discovering invalid decomposition midway through execution.
         source = FileTools(tools.root, max_bytes=tools.max_bytes,
                            max_output=tools.max_bytes)
         input_contents = {}
@@ -641,7 +641,7 @@ def run_orchestrated(
             gate_time()
             if not tools.list(".").ok:
                 raise _SafetyError("workspace became unsafe")
-            # mkdtemp 原子新建，绝不复用旧目录、符号链接或预置产物。
+            # mkdtemp creates atomically; never reuse old directories, symlinks, or preexisting artifacts.
             sub_workspace = Path(tempfile.mkdtemp(prefix=f"subtask_{idx:02d}-", dir=tools.root))
             for path in [subtask.artifact, *subtask.inputs]:
                 (sub_workspace / path).parent.mkdir(parents=True, exist_ok=True)
@@ -688,7 +688,7 @@ def run_orchestrated(
                 nonlocal worker_state, in_flight, crashed, transcript, usage_unknown
                 worker_state = copy.deepcopy(state)
                 in_flight = state.get("in_flight", False)
-                # 调用中的临时未知不污染后续结果；已结束调用的未知状态不可恢复。
+                # Temporary unknown usage during a call must not taint later results; unknown usage after a completed call cannot be recovered.
                 if not in_flight or not forward:
                     usage_unknown = usage_unknown or (
                         state.get("usage_complete") is False
@@ -767,7 +767,7 @@ def run_orchestrated(
         gate_time()
         try:
             final_checks = verifier()
-        except Exception as error:  # noqa: BLE001 - 验证器边界仅保留异常类型。
+        except Exception as error:  # noqa: BLE001 - Retain only the exception type at the verifier boundary.
             raise _VerifierError(type(error).__name__) from None
         gate_time()
         if (not isinstance(final_checks, list) or len(final_checks) > 64
@@ -803,7 +803,7 @@ def run_orchestrated(
     except _VerifierError as error:
         failure_class = "verifier_error"
         error_type = error.args[0]
-    except Exception as error:  # noqa: BLE001 - 运行边界保留账本并标记崩溃。
+    except Exception as error:  # noqa: BLE001 - Preserve the ledger and mark crashes at the run boundary.
         failure_class = "orchestrator_exception"
         crashed = True
         error_type = type(error).__name__
@@ -811,7 +811,7 @@ def run_orchestrated(
     passed = passed and failure_class is None and not crashed
     try:
         notify("complete")
-    except Exception as error:  # noqa: BLE001 - 回调异常不能丢失最终账本。
+    except Exception as error:  # noqa: BLE001 - Callback exceptions must not discard the final ledger.
         passed = False
         failure_class = "orchestrator_exception"
         crashed = True

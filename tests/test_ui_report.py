@@ -1,4 +1,4 @@
-"""安全导出的合成报告测试；不读取历史运行文件或环境配置。"""
+"""Synthetic report tests for safe export; read neither historical run files nor environment configuration."""
 import copy
 import json
 import os
@@ -47,6 +47,78 @@ def assert_safe_failure(capsys):
     captured = capsys.readouterr()
     assert captured.out == ""
     assert captured.err == exporter.ERROR_MESSAGE + "\n"
+
+
+@pytest.mark.parametrize("linked_side", ["input", "output"])
+def test_stable_symlink_ancestor_is_not_rejected(tmp_path, report, capsys, linked_side):
+    # Only the final component is checked; trusted stable ancestors are a precondition.
+    real = tmp_path / "real"
+    real.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(real, target_is_directory=True)
+    source = write_report(real if linked_side == "input" else tmp_path, report)
+    if linked_side == "input":
+        source = alias / source.name
+    target = (alias if linked_side == "output" else tmp_path) / "out.json"
+    before = source.read_bytes()
+    assert invoke(source, target) == 0
+    assert json.loads(target.read_text()) == exporter.project_report(report, COMMIT)
+    assert source.read_bytes() == before
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("reuse_temporary_name", [False, True])
+def test_untrusted_parent_switch_characterizes_unpinned_paths(
+    tmp_path, report, capsys, monkeypatch, reuse_temporary_name,
+):
+    # Deliberately violate the trust precondition in a private synthetic directory.
+    # This records a limitation, not a required security guarantee or a race fix.
+    source = write_report(tmp_path, report)
+    before = source.read_bytes()
+    parent, moved = tmp_path / "output", tmp_path / "original-output"
+    parent.mkdir()
+    target = parent / "out.json"
+    target.write_bytes(b"original output\n")
+    real_fsync = exporter.os.fsync
+    captured = []
+    foreign = b"synthetic unrelated file\n"
+
+    def switch_parent(descriptor):
+        real_fsync(descriptor)
+        temporary, = parent.glob(".ui-report-*.tmp")
+        captured.append(temporary.name)
+        parent.rename(moved)
+        parent.mkdir()
+        target.write_bytes(b"replacement directory output\n")
+        if reuse_temporary_name:
+            (parent / temporary.name).write_bytes(foreign)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "fsync", switch_parent)
+        status = invoke(source, target)
+    assert len(captured) == 1
+    assert source.read_bytes() == before
+    assert (moved / "out.json").read_bytes() == b"original output\n"
+    assert json.loads((moved / captured[0]).read_text()) == exporter.project_report(report, COMMIT)
+    assert not list(parent.glob(".ui-report-*.tmp"))
+    if reuse_temporary_name:
+        assert status == 0
+        assert target.read_bytes() == foreign
+        assert capsys.readouterr() == ("", "")
+    else:
+        assert status == 1
+        assert target.read_bytes() == b"replacement directory output\n"
+        assert_safe_failure(capsys)
+
+
+def test_help_states_directory_trust_precondition(capsys):
+    with pytest.raises(SystemExit) as stopped:
+        exporter.main(["--help"])
+    assert stopped.value.code == 0
+    output = capsys.readouterr()
+    assert output.err == ""
+    assert "父目录及祖先须可信且稳定" in output.out
+    assert "不保证目录竞态或断电持久性" in output.out
 
 
 def test_projection_whitelist_and_fixed_gates(report):
@@ -321,7 +393,7 @@ def test_optional_numeric_telemetry_preserves_unknown_and_zero(report, scope, fi
     result = exporter.project_report(report, COMMIT)
     projected = result["tasks"][0] if scope == "task" else result["summary"]
     assert projected[output] == (None if mode in {"missing", "null"} else record[field])
-    # 不从 task、tokens、完整性标记或其他 scope 补猜缺失的汇总。
+    # Do not infer missing aggregates from task, tokens, completeness flags, or other scopes.
     assert result["summary"]["tokens"] == 15
     assert result["summary"]["usage_complete"] is True
 
@@ -440,7 +512,7 @@ def test_identifier_length_boundary(report):
 def test_enums_are_closed(report, field, value):
     if field == "failure_class":
         if value is None:
-            return  # runner 用 null 表示通过，另有正常路径测试。
+            return  # The runner uses null to indicate success; a separate test covers the normal path.
         report["tasks"][0][field] = value
     elif field == "failure_counts":
         report["aggregate"][field] = {"PRIVATE_SENTINEL": 1}
@@ -534,6 +606,52 @@ def test_atomic_overwrite_and_silent_cli(tmp_path, report, capsys):
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("after_replace", ["cleanup_denied", "path_reused"])
+def test_successful_replace_releases_temporary_path(
+    tmp_path, report, capsys, monkeypatch, existing_output, after_replace,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    if existing_output:
+        target.write_text("previous", encoding="utf-8")
+    real_replace = exporter.os.replace
+    real_unlink = Path.unlink
+    consumed = []
+    cleanup_calls = []
+    replacement_content = b"independent new file at consumed temporary path\n"
+
+    def replace(source_path, target_path):
+        real_replace(source_path, target_path)
+        consumed.append(Path(source_path))
+        if after_replace == "path_reused":
+            Path(source_path).write_bytes(replacement_content)
+
+    def unlink(path, *args, **kwargs):
+        if path in consumed:
+            cleanup_calls.append(path)
+            if after_replace == "cleanup_denied":
+                raise PermissionError("CLEANUP_PRIVATE_CANARY")
+        return real_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "replace", replace)
+        patch.setattr(Path, "unlink", unlink)
+        result = invoke(source, target)
+
+    assert result == 0
+    assert json.loads(target.read_bytes()) == exporter.project_report(report, COMMIT)
+    assert source.read_bytes() == original
+    assert len(consumed) == 1
+    if after_replace == "path_reused":
+        assert consumed[0].read_bytes() == replacement_content
+    else:
+        assert not consumed[0].exists()
+    assert cleanup_calls == []
+    assert capsys.readouterr() == ("", "")
+
+
 def test_atomic_failure_keeps_existing_output(tmp_path, report, capsys, monkeypatch):
     source = write_report(tmp_path, report)
     target = tmp_path / "out.json"
@@ -546,6 +664,125 @@ def test_atomic_failure_keeps_existing_output(tmp_path, report, capsys, monkeypa
     assert invoke(source, target) == 1
     assert target.read_text() == "previous"
     assert not list(tmp_path.glob(".ui-report-*.tmp"))
+    assert_safe_failure(capsys)
+
+
+@pytest.mark.parametrize("stage", ["partial_write", "fsync"])
+@pytest.mark.parametrize("existing_output", [False, True])
+def test_pre_replace_failure_preserves_output(tmp_path, report, capsys, monkeypatch, stage, existing_output):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    previous = b"previous complete report\n"
+    if existing_output:
+        target.write_bytes(previous)
+    events = []
+
+    def partial_write(data, stream, **kwargs):
+        events.append("partial_write")
+        stream.write('{"PRIVATE_SENTINEL":')
+        raise OSError("PRIVATE_SENTINEL /private/path")
+
+    def failed_sync(descriptor):
+        events.append("fsync")
+        assert os.fstat(descriptor).st_size > 0
+        raise OSError("PRIVATE_SENTINEL /private/path")
+
+    def unexpected_replace(*args):
+        events.append("replace")
+        raise AssertionError("replacement must not follow a failed write or sync")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "replace", unexpected_replace)
+        if stage == "partial_write":
+            patch.setattr(exporter.json, "dump", partial_write)
+        else:
+            patch.setattr(exporter.os, "fsync", failed_sync)
+        result = invoke(source, target)
+
+    assert result == 1
+    assert events == [stage]
+    assert source.read_bytes() == original
+    if existing_output:
+        assert target.read_bytes() == previous
+    else:
+        assert not target.exists()
+    assert not list(tmp_path.glob(".ui-report-*.tmp"))
+    assert_safe_failure(capsys)
+
+
+@pytest.mark.parametrize("stage", ["partial_write", "fsync", "replace"])
+@pytest.mark.parametrize("existing_output", [False, True])
+def test_cleanup_failure_is_redacted_without_retry(
+    tmp_path, report, capsys, monkeypatch, stage, existing_output,
+):
+    # A cleanup error may leave a partial projection; it must not trigger replacement or retry.
+    report["transcript"] = "RAW_PRIVATE_CANARY"
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    previous = b"previous complete report\n"
+    if existing_output:
+        target.write_bytes(previous)
+    events = []
+    residuals = []
+    descriptors = []
+    real_unlink = Path.unlink
+    real_sync = exporter.os.fsync
+
+    def partial_write(data, stream, **kwargs):
+        events.append("partial_write")
+        descriptors.append(stream.fileno())
+        stream.write('{"schema_version":')
+        raise OSError("PRIMARY_PRIVATE_CANARY")
+
+    def sync(descriptor):
+        descriptors.append(descriptor)
+        if stage == "fsync":
+            events.append("fsync")
+            raise OSError("PRIMARY_PRIVATE_CANARY")
+        return real_sync(descriptor)
+
+    def replace(*args):
+        events.append("replace")
+        assert stage == "replace", "replacement must not follow an earlier failure"
+        raise OSError("PRIMARY_PRIVATE_CANARY")
+
+    def unlink(path, *args, **kwargs):
+        if path.parent == tmp_path and path.name.startswith(".ui-report-"):
+            events.append("unlink")
+            assert kwargs == {"missing_ok": True}
+            assert path.is_file()
+            residuals.append(path)
+            raise PermissionError("CLEANUP_PRIVATE_CANARY")
+        return real_unlink(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "replace", replace)
+        patch.setattr(exporter.os, "fsync", sync)
+        patch.setattr(Path, "unlink", unlink)
+        if stage == "partial_write":
+            patch.setattr(exporter.json, "dump", partial_write)
+        result = invoke(source, target)
+
+    assert result == 1
+    assert events == [stage, "unlink"]
+    assert source.read_bytes() == original
+    if existing_output:
+        assert target.read_bytes() == previous
+    else:
+        assert not target.exists()
+    assert len(residuals) == 1
+    assert list(tmp_path.glob(".ui-report-*.tmp")) == residuals
+    content = residuals[0].read_bytes()
+    assert b"RAW_PRIVATE_CANARY" not in content
+    if stage == "partial_write":
+        assert content == b'{"schema_version":'
+    else:
+        assert json.loads(content) == exporter.project_report(report, COMMIT)
+    assert len(descriptors) == 1
+    with pytest.raises(OSError):
+        os.fstat(descriptors[0])
     assert_safe_failure(capsys)
 
 
@@ -572,6 +809,32 @@ def test_unsafe_output_is_rejected(tmp_path, report, capsys, kind):
 @pytest.mark.parametrize("args", [[], ["--PRIVATE_SENTINEL"], ["--commit", "PRIVATE_SENTINEL"]])
 def test_argument_errors_do_not_echo_values(capsys, args):
     assert exporter.main(args) == 1
+    assert_safe_failure(capsys)
+
+
+@pytest.mark.parametrize("option", ["--report", "--out", "--commit"])
+@pytest.mark.parametrize("same_value", [True, False])
+@pytest.mark.parametrize("equals_form", [True, False])
+def test_duplicate_cli_options_rejected_before_io(monkeypatch, capsys, option, same_value, equals_form):
+    values = {"--report": "synthetic.json", "--out": "out.json", "--commit": COMMIT}
+    args = [item for pair in values.items() for item in pair]
+    duplicate = values[option] if same_value else ("b2" * 20 if option == "--commit" else "PRIVATE_SENTINEL")
+    args += [f"{option}={duplicate}"] if equals_form else [option, duplicate]
+    touched = []
+
+    def unexpected_io(*args, **kwargs):
+        touched.append(True)
+        raise AssertionError("duplicate arguments must fail before filesystem access")
+
+    # Restore shared pathlib methods before pytest formats any expected red failure.
+    with monkeypatch.context() as patch:
+        for name in ("exists", "samefile", "lstat"):
+            patch.setattr(Path, name, unexpected_io)
+        patch.setattr(exporter, "read_report", unexpected_io)
+        patch.setattr(exporter, "atomic_write", unexpected_io)
+        result = exporter.main(args)
+    assert result == 1
+    assert touched == []
     assert_safe_failure(capsys)
 
 

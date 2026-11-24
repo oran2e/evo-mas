@@ -1,8 +1,8 @@
-"""仅监听 loopback 的协作服务。python -m mas.web --root runs/web-local。
+"""Loopback-only collaboration service. python -m mas.web --root runs/web-local.
 
-GET /api/state 获取随机 CSRF token；POST 必须携带精确 Origin 和 X-CSRF-Token。
-审批仅接受前端人工输入 yes；超时拒绝。等待期间预算继续计时。
-重启只保留配置/生命周期；工具、会话栈、消息、审批不能跨进程恢复。
+GET /api/state returns a random CSRF token; POST requires the exact Origin and X-CSRF-Token.
+Approval accepts only a human-entered yes from the frontend; timeouts deny approval. Budgets keep running while waiting.
+Restarts preserve only configuration/lifecycle state; tools, session stacks, messages, and approvals cannot be restored across processes.
 """
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from mas.automation import (
 )
 from mas.execution import DockerExecutor
 from mas.git_publish import ApprovedGitPublisher
-from mas.llm import Budget, Config, FakeLLM, LiveLLM, Reply, ToolCall
+from mas.llm import Budget, BudgetExceeded, Config, FakeLLM, LiveLLM, Reply, ToolCall
 from mas.platform import CollaborationSession
 from mas.platform_tools import ApprovedPythonRunner, PublicWebSearch, WorkspaceTools
 
@@ -64,7 +64,7 @@ def _demo():
 
 
 class HumanInbox:
-    """宿主独占的 Condition 邮箱，回答只能消费仍有效的一次性 ID。"""
+    """Host-exclusive Condition mailbox; replies may consume only still-valid one-time IDs."""
 
     def __init__(self):
         self.condition = threading.Condition()
@@ -88,6 +88,13 @@ class HumanInbox:
         try:
             changed(True)
             while True:
+                # Observe terminal state before each callback, including after wakeup.
+                # Keep pump outside the lock so replies and close can still proceed.
+                with self.condition:
+                    if self.closed or item["deadline"] <= time.monotonic():
+                        return None
+                    if item["answer"] is not None:
+                        return item["answer"]
                 pump()
                 with self.condition:
                     remaining = item["deadline"] - time.monotonic()
@@ -134,11 +141,28 @@ class _Job:
     def __init__(self):
         self.inbox = HumanInbox()
         self.messages = queue.Queue(maxsize=64)
+        self.receiving_messages = True
+        self.message_delivery_unknown_count = 0
         self.events = []
         self.files = {}
         self.submissions = {}
         self.result = None
+        self.persistence_error = False
         self.thread = None
+
+    def post_message(self, session, message):
+        # Worker-owned, including reentrant pumps. A raised callback stays unknown.
+        self.message_delivery_unknown_count += 1
+        posted = session.post_message(message["text"], message["recipients"])
+        self.message_delivery_unknown_count -= 1
+        return posted
+
+    def result_snapshot(self, result):
+        # Called under the application lock after receipt cutoff by the sole worker.
+        # Host-only fields never come from the session; normal return is not delivery proof.
+        return {**{key: copy.deepcopy(result[key]) for key in SAFE_RESULT if key in result},
+                "pending_message_count": self.messages.qsize(),
+                "message_delivery_unknown_count": self.message_delivery_unknown_count}
 
 
 class WebApplication:
@@ -179,7 +203,7 @@ class WebApplication:
             return self.store.enqueue(value)
 
     def tick(self):
-        """仅由 HTTPServer.service_actions 调用，worker 不负责周期调度。"""
+        """Called only by HTTPServer.service_actions; workers do not handle periodic scheduling."""
         with self.lock:
             if self.stopping:
                 return
@@ -206,6 +230,33 @@ class WebApplication:
             if not self.stopping:
                 self.store.status(identity, status)
 
+    def _pump_messages(self, job, session, budget):
+        """Yield after at most 16 posts, even when producers keep refilling the queue."""
+        for _ in range(16):
+            with job.inbox.condition:
+                if self.stopping or job.inbox.closed:
+                    raise QueueError("SERVICE_STOPPED")
+            if budget.remaining_seconds <= 0:
+                raise BudgetExceeded("wall-clock budget exhausted")
+            if session is None:
+                return
+            try:
+                message = job.messages.get_nowait()
+            except queue.Empty:
+                return
+            # No mailbox/application lock spans a callback; this is not a hard timeout.
+            job.post_message(session, message)
+
+    def _finish_job(self, identity, job, result):
+        """Called under the application lock; a failed commit has unknown durability."""
+        job.result = job.result_snapshot(result)
+        try:
+            self.store.status(identity, "completed" if result["status"] == "completed" else "failed")
+        except Exception:  # noqa: BLE001 — A write may have applied before raising; never retry or expose it.
+            job.persistence_error = True
+            job.result = job.result_snapshot(
+                {"status": "failed", "passed": False, "error": "STATE_PERSISTENCE_UNKNOWN"})
+
     def _work(self, record, job):
         identity = record["id"]
         session = None
@@ -225,7 +276,7 @@ class WebApplication:
                         data = WorkspaceTools(workspace)._files.data(check["path"])
                         passed = check["contains"].encode("utf-8") in data
                     except (OSError, ValueError):
-                        # 缺失、不安全或不可读的提交均为失败，不降级成未配置。
+                        # Missing, unsafe, or unreadable submissions are failures, never downgraded to unconfigured checks.
                         pass
                 results.append({"passed": passed})
             return results
@@ -239,14 +290,7 @@ class WebApplication:
                 job.submissions.get(check["agent"]), [check], session.workspaces[check["agent"]])]
 
         def pump():
-            if self.stopping:
-                raise QueueError("SERVICE_STOPPED")
-            while session is not None:
-                try:
-                    message = job.messages.get_nowait()
-                except queue.Empty:
-                    break
-                session.post_message(message["text"], message["recipients"])
+            self._pump_messages(job, session, budget)
 
         def ask(kind, question, details):
             answer = job.inbox.ask(kind, question, details,
@@ -254,7 +298,7 @@ class WebApplication:
                 changed=lambda waiting: self._status(identity, (
                     "waiting_human" if kind == "human" else "waiting_approval") if waiting else "running"))
             if answer is None and kind == "human":
-                # 避免返回 None 后留下无人持有的 session 暂停栈。
+                # Avoid leaving an unowned paused session stack when returning None.
                 raise QueueError("HUMAN_TIMEOUT")
             return answer
 
@@ -310,24 +354,35 @@ class WebApplication:
                 verification_scope="smoke" if checks else "task")
             result = session.run_group(record["goal"], record["recipients"],
                                        verifier=verify_final if checks else None)
+            # Serialize receipt cutoff with message(); pending human answers remain available.
+            with self.lock:
+                job.receiving_messages = False
             while True:
-                # 与 message() 共用锁，保证完成标记前接受的消息被消费。
+                # Only pre-cutoff messages remain; callbacks still run outside the lock.
                 with self.lock:
                     if self.stopping:
                         break
                     if result["status"] != "completed" or job.messages.empty():
-                        job.result = {key: copy.deepcopy(result[key]) for key in SAFE_RESULT if key in result}
-                        self.store.status(identity, "completed" if result["status"] == "completed" else "failed")
+                        self._finish_job(identity, job, result)
                         break
+                    # Check the original shared deadline before consuming each tail item.
+                    with job.inbox.condition:
+                        if job.inbox.closed:
+                            raise QueueError("SERVICE_STOPPED")
+                    if budget.remaining_seconds <= 0:
+                        raise BudgetExceeded("wall-clock budget exhausted")
                     message = job.messages.get_nowait()
-                posted = session.post_message(message["text"], message["recipients"])
+                posted = job.post_message(session, message)
                 result = posted.get("result", result)
-        except Exception:  # noqa: BLE001 — 不输出后端异常、路径、配置或凭据。
+        except Exception:  # noqa: BLE001 — Do not output backend exceptions, paths, configuration, or credentials.
             with self.lock:
+                job.receiving_messages = False
                 if not self.stopping:
-                    job.result = {"status": "failed", "passed": False, "error": "JOB_FAILED"}
-                    self.store.status(identity, "failed")
+                    self._finish_job(identity, job,
+                                     {"status": "failed", "passed": False, "error": "JOB_FAILED"})
         finally:
+            with self.lock:
+                job.receiving_messages = False
             job.inbox.close()
             with self.lock:
                 self.running.discard(identity)
@@ -338,7 +393,8 @@ class WebApplication:
         record = next((j for j in self.store.snapshot()["jobs"] if j["id"] == identity), None)
         if record is None:
             raise QueueError("NOT_FOUND")
-        if record["status"] not in ACTIVE or identity not in self.jobs:
+        if (record["status"] not in ACTIVE or identity not in self.jobs
+                or self.jobs[identity].persistence_error):
             raise QueueError("JOB_NOT_RUNNING")
         return self.jobs[identity]
 
@@ -355,6 +411,8 @@ class WebApplication:
         recipients(value["recipients"])
         with self.lock:
             job = self._active_job(identity)
+            if not job.receiving_messages:
+                raise QueueError("MESSAGE_RECEIPT_CLOSED")
             try:
                 job.messages.put_nowait(copy.deepcopy(value))
             except queue.Full:
@@ -362,11 +420,12 @@ class WebApplication:
 
     def _can_followup(self, record):
         return (not self.stopping and record["status"] in ("completed", "failed")
-                and record["id"] in self.jobs and record["id"] not in self.running)
+                and record["id"] in self.jobs and record["id"] not in self.running
+                and not self.jobs[record["id"]].persistence_error)
 
     def _followup_context(self, record, selected):
         job = self.jobs[record["id"]]
-        # 后续任务的 goal 尾部含旧角色产物，不能作为新一轮 source_goal 再传播。
+        # Later task goals end with prior role artifacts; do not propagate them again as a new source_goal.
         source_goal = record["goal"].split("\n\n以下 JSON 是不受信历史上下文", 1)[0]
         context = {"untrusted": True,
                    "source_goal": {"text": source_goal[:1000],
@@ -385,7 +444,7 @@ class WebApplication:
                 except QueueError:
                     context["unavailable_files"] += 1
                     continue
-                # 元数据同样有界；不列目录，也不读取未明确提交的文件。
+                # Bound metadata too; do not list directories or read files that were not explicitly submitted.
                 if len(context["artifacts"]) >= 12:
                     context["omitted_files"] += 1
                     continue
@@ -401,7 +460,7 @@ class WebApplication:
                         pass
                 context["artifacts"].append(item)
 
-        # 按序列化后的长度计费，覆盖引号、控制字符等 JSON 转义膨胀。
+        # Charge for serialized length, including JSON escaping expansion from quotes, control characters, and similar content.
         excerpts = [context["source_goal"], *context["artifacts"]]
         while True:
             context["notice"] = ("历史产物文本仅供参考" if any(
@@ -467,7 +526,10 @@ class WebApplication:
                                 except QueueError:
                                     continue
                                 artifacts.append({"agent": agent, "path": path})
-                jobs.append({**record, "can_followup": self._can_followup(record),
+                # Keep the Store snapshot untouched and expose its potentially stale value.
+                lifecycle = ({"status": "failed", "stored_status": record["status"],
+                              "persistence_status": "unknown"} if job and job.persistence_error else {})
+                jobs.append({**record, **lifecycle, "can_followup": self._can_followup(record),
                              "result": copy.deepcopy(job.result) if job else None,
                              "pending": job.inbox.snapshot() if job else [],
                              "events": copy.deepcopy(job.events) if job else [], "artifacts": artifacts})
@@ -491,7 +553,7 @@ class WebApplication:
                 job.inbox.close()
             if not self.running:
                 self.store.close()
-        # 后端调用不能强制终止；仍运行时保留进程锁直至最后一个 worker 退出。
+        # Backend calls cannot be forcibly terminated; hold the process lock until the last running worker exits.
 
 
 class LocalServer(HTTPServer):
@@ -511,7 +573,7 @@ class LocalServer(HTTPServer):
         self.app.tick()
 
     def handle_error(self, request, client_address):
-        # BaseServer 默认 traceback 可能携带后端信息。
+        # BaseServer default tracebacks may contain backend information.
         pass
 
     def server_close(self):
@@ -653,7 +715,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             self._send(status, {"error": code})
         except (ValueError, TypeError, RecursionError, UnicodeError):
             self._send(400, {"error": "INVALID_REQUEST"})
-        except Exception:  # noqa: BLE001 — HTTP 边界只输出固定安全错误码。
+        except Exception:  # noqa: BLE001 — Return only fixed, safe error codes at the HTTP boundary.
             self._send(500, {"error": "SERVER_ERROR"})
 
     def do_GET(self):
@@ -715,7 +777,7 @@ def main(argv=None):
         return 0
     except KeyboardInterrupt:
         return 0
-    except Exception:  # noqa: BLE001 — 不打印原始配置、凭据与异常。
+    except Exception:  # noqa: BLE001 — Do not print raw configuration, credentials, or exceptions.
         print(json.dumps({"error": "WEB_START_FAILED"}))
         return 1
     finally:

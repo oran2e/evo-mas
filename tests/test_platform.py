@@ -309,7 +309,7 @@ def test_code_and_report_roundtrip_preserves_bytes_and_import_names(tmp_path):
     for name, text in (("solution.py", code), ("report.md", report)):
         assert (s.workspaces["reviewer"] / name).read_bytes() == text.encode()
     assert {"solution.py", "report.md"} <= s.stack[-1].written
-    # 在私有模块查找路径验证可按原名导入；不运行模型代码或外部执行后端。
+    # Verify imports under their original names using a private module search path; do not run model code or external execution backends.
     from importlib.machinery import PathFinder
     assert PathFinder.find_spec("solution", [str(s.workspaces["reviewer"])]) is not None
     result = s.resume("继续")

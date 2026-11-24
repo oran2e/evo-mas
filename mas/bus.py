@@ -102,7 +102,7 @@ class Envelope:
 
     @property
     def payload(self) -> dict[str, Any]:
-        # 日志存不可变 canonical JSON，每次读都解码新副本，嵌套 dict/list 也不会泄漏。
+        # Store immutable canonical JSON in the log and decode a fresh copy on every read, preventing nested dict/list references from leaking.
         return json.loads(self._payload_json)
 
     def to_record(self) -> dict[str, Any]:
@@ -137,7 +137,7 @@ class Envelope:
 
 
 class MessageBus:
-    """单进程、单实例多线程日志；同一文件不支持多个实例同时读写。"""
+    """Single-process, single-instance multithreaded log; multiple instances must not read and write the same file concurrently."""
 
     def __init__(self, path: str | Path, members: Iterable[str]) -> None:
         if isinstance(members, str):

@@ -1,4 +1,4 @@
-"""显式 opt-in 的协作 CLI；默认单角色入口测试，不自动读取 .env。"""
+"""Explicitly opt-in collaboration CLI; defaults to a single-role entry-point test and does not automatically read .env."""
 from __future__ import annotations
 
 import argparse
@@ -18,7 +18,7 @@ from mas.roles import default_profiles
 
 def _human(question):
     try:
-        # JSON 转义模型提供的终端控制字符；输入永远来自人类，不调用模型审批。
+        # JSON-escape model-provided terminal control characters; input always comes from a human, never from model approval.
         return input(json.dumps(question, ensure_ascii=True) + " ")
     except EOFError:
         return None
@@ -34,7 +34,7 @@ def _demo():
 
 
 def _summary_file(path, protected_roots):
-    """只接受宿主路径，独占创建；拒绝链接祖先和模型可写树。"""
+    """Accept only host paths and create exclusively; reject symlink ancestors and model-writable trees."""
     path = path.absolute()
     if ".." in path.parts or any(root == path or root in path.parents
                                 for root in protected_roots):
@@ -119,7 +119,7 @@ def main(argv=None):
                     .strip().lower() == "yes")
 
                 def publisher(root, paths, message):
-                    # 发布器返回 ok/code，工作区后端需要 ok/stdout/stderr；不透传任意文本。
+                    # The publisher returns ok/code, while the workspace backend needs ok/stdout/stderr; do not forward arbitrary text.
                     result = git(root, paths, message)
                     ok = result.get("ok") is True
                     return {"ok": ok, "stdout": "", "stderr": "" if ok else (
@@ -143,7 +143,7 @@ def main(argv=None):
 
             result = session.run(args.goal, args.agent,
                                  verifier=smoke_verifier if args.expect_text is not None else None)
-            # 不打印模型 summary、消息、transcript、文件内容或原始日志。
+            # Do not print model summaries, messages, transcripts, file contents, or raw logs.
             summary = {key: result[key] for key in (
                 "status", "passed", "verification", "verification_scope", "calls", "tokens",
                 "elapsed_s", "error", "subtask_candidate_count")}
@@ -166,7 +166,7 @@ def main(argv=None):
                 output.flush()
             print(encoded)
             return 1 if result["status"] == "failed" else 0
-    except Exception:  # noqa: BLE001 — CLI 边界禁止打印凭据或后端异常原文。
+    except Exception:  # noqa: BLE001 — Never print credentials or raw backend exceptions at the CLI boundary.
         print(json.dumps({"status": "failed", "passed": False, "error": "CLI_ERROR"}))
         return 1
 

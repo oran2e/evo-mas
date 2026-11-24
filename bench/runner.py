@@ -251,7 +251,7 @@ def execute_agent(task: dict[str, Any], workspace: Path, options: dict[str, Any]
             feedback_mode=options.get("feedback_mode", "plain"),
             stall_limit=options.get("stall_limit", 0),
         )
-        # 最终结果优先；尚未暴露在结果对象中的遥测保留最后一次进度快照。
+        # Prefer final results; retain the last progress snapshot for telemetry not yet exposed in the result object.
         final = asdict(orch_result)
         final_telemetry = final.pop("telemetry", {})
         result = {**telemetry, **final_telemetry, **final}
@@ -547,7 +547,7 @@ def run(tasks_dir: Path, out: Path, run_seconds: float = 60.0, *,
         if not 1 <= len(files) <= MAX_TASKS:
             raise TaskError("invalid_task_count")
         if backend == "live":
-            # 完整校验任务绑定与来源后才读取 live 配置。
+            # Read the live configuration only after fully validating task bindings and provenance.
             live_config = Config.from_env(env_file)
             report["model"] = live_config.model
         seen: dict[str, Path] = {}
