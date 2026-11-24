@@ -3,8 +3,8 @@ name: CI/CD
 on:
   push:
     branches: [main]
+  # Stacked module PRs must be checked before they are retargeted to main.
   pull_request:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +28,10 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Install dependencies
         run: |
