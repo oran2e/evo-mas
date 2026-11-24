@@ -67,7 +67,7 @@ def test_reject_malformed_json(arguments, name, error):
 
 
 @pytest.mark.parametrize("path", [
-    "../outside.md", "/tmp/outside.md", "C:/outside.md", "a/../x.md",  # noqa: robustness - rejected path test data, never accessed
+    "../outside.md", "/tmp/outside.md", "C:/outside.md", "a/../x.md",  # rejected path test data, never accessed; noqa: robustness
     "a//x.md", "./x.md", "a\\x.md", "NUL.md", "a./x.md", "bad\x00.md",
 ])
 @pytest.mark.parametrize("field", ["artifact", "inputs", "predicate"])
