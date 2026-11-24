@@ -7,6 +7,7 @@
 runs/
 logs/
 *.log
+/ui/report.json
 
 # python
 __pycache__/
