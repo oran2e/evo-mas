@@ -323,7 +323,7 @@ def test_safe_error_does_not_leak_exception(tmp_path, capsys, monkeypatch):
 
 
 class MultiRoleFake:
-    """按当前角色和已返回的交接映射生成下一步，不预定 UUID 路径。"""
+    """Generate the next step from the current role and returned handoff mapping, without predetermining UUID paths."""
 
     def __init__(self):
         self.handoff = None

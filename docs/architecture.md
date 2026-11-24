@@ -1,5 +1,35 @@
 # Evolutionary Multi-Agent Collaboration System — Architecture v0
 
+2026-11-24 23:08：输入/输出仅检查末端文件，祖先符号链接可正常解析；CLI与 `atomic_write` 说明现明确可信稳定目录前提。新增5实例确认fsync后切换输出目录会使原临时投影遗留；新目录若有同名临时文件，路径式replace可误发布其内容并返回0。这是确定性边界特征测试，未修复竞态，不支持不可信目录。整份468 passed/0 skipped，53源码仍9 MEDIUM；目录描述符创建/替换/清理、祖先身份及目录持久性须独立设计，不以多一次lstat宣称消除TOCTOU，见 [plan 23:08](plan.md#2026-11-24-2308-导出目录信任契约)。
+
+2026-11-24 22:08：`atomic_write` 在 `os.replace` 正常返回后置 `temporary=None`，finally只清理尚未成功替换的临时路径。成功后该路径不再代表本次导出所有的文件，禁止多余unlink，避免误报失败及误删复用路径。新增4项确定性交错测试先红后绿，整份463 passed/0 skipped；53源码仍9 MEDIUM，strict未通过。父目录/祖先须可信稳定，当前未固定目录身份或fsync目录；替换前失败清理、路径切换及异步中断仍无完整竞态保证。非真实权限、持久性或Store验收，见 [plan 22:08](plan.md#2026-11-24-2208-导出成功后的临时路径释放)。
+
+2026-11-24 21:08：旧导出器失败后的finally清理若再抛PermissionError，main仍只输出固定脱敏错误并返回1；不会重试，旧输出保留，临时投影可能残留。新增6项合成回归验证部分写入/fsync/replace三种前置失败与已有/缺失输出、描述符关闭及残留内容；459 passed/0 skipped，生产未改。不证明真实权限、并发路径替换、全部投影内容无敏感信息或断电持久性；成功replace后清理语义仍待独立审查。53源码仍9 MEDIUM，strict未通过，见 [plan 21:08](plan.md#2026-11-24-2108-导出清理失败边界)。
+
+2026-11-24 20:08：旧只读导出器 `atomic_write` 的替换前故障契约补验：部分JSON写入或临时文件fsync失败时，不调用replace；已存在输出保留、缺失输出仍不创建，输入不变且临时文件清理，CLI仅输出固定错误。4个新增实例与既有投影/Node契约合计453 passed/0 skipped；生产未改。不涵盖父目录fsync、断电持久性、清理自身失败或并发路径替换，不将此合成故障验收外推到功能工作台Store。限定检查通过，53源码仍9 MEDIUM，strict未通过；见 [plan 20:08](plan.md#2026-11-24-2008-导出替换前故障契约)。
+
+2026-11-24 19:08：`_finish_job(identity, job, result)` 由worker持应用锁调用，生成宿主结果快照并只尝试一次终态写入。异常被固定 `STATE_PERSISTENCE_UNKNOWN` 替代，`_Job.persistence_error=True`，结果failed/passed=False及pending/unknown计数保留；finally清理不变。`state()` 对该job覆盖显示failed并追加 `stored_status` / `persistence_status=unknown`，不改Store快照；`_active_job`与`_can_followup`拒绝故障job交互。成功路径不增加状态字段。Store的replace可能已生效而fsync失败，stored_status仅是内存缓存，不能证明磁盘状态；标记不持久化，不修复启动/关闭/中间状态写入、周期调度或重启恢复。37+27纯内存回归通过，非真实持久化/线程验收；详见 [plan 19:08](plan.md#2026-11-24-1908-终态写入失败的进程内状态契约)。
+
+2026-11-24 18:08 当前消息计数契约：已有 `_Job.post_message()` 在调用前累加 `message_delivery_unknown_count`，正常返回后减回，异常时保留；同一worker重入pump时逐层累加。`result_snapshot()` 在接收截止后由唯一worker持应用锁生成：深拷贝既有SAFE_RESULT字段，再追加宿主计算的 `pending_message_count=messages.qsize()` 与unknown计数；会话同名字段不能覆盖，不扩展会话白名单。pending仅表示快照时未出队，unknown保留未正常返回调用，不是全面投递状态；正常返回或unknown为零不证明送达、语义成功或exactly-once。计数仅在进程内结果中，无持久化回执/重启恢复/重放保证；stopping路径沿用退出语义、不生成新结果计数。`store.status()` 连续失败时第二次异常可外逸，finally仍移除running标记，可能留下持久化记录running而worker已结束。本轮仅独立复验已有实现，29+27项纯内存契约通过，不代表真实线程或持久化验收；9 MEDIUM仍未解决。下方记录为历史时点，详见 [plan 18:08](plan.md#2026-11-24-1808-已有消息计数独立复验收尾)。
+
+2026-11-24 16:08 最新尾循环契约：在既有stopping检查、失败/空队列结果处理之后，出队前持邮箱Condition检查closed，再检查原共享Budget.remaining_seconds；不重置预算。应用锁→邮箱锁，post_message仍在两锁外。预算耗尽/邮箱关闭走脱敏异常路径，未出队余项保留、不重放；停止沿用既有退出处理。空队列保留session结果，不新增末项回调后的预算验收；不是硬超时、原子取消或全部投递保证。新增8例后本文件相关测试18项、既有inbox/pump27项通过，纯内存替身不证明真实时钟/线程/持久化。余项计数仍未实现，详见 [plan 16:08](plan.md#2026-11-24-1608-尾循环出队前预算兜底)。
+
+2026-11-24 15:08 最新接收契约：`_Job.receiving_messages` 初始为 True，在 `run_group` 返回后、except 与 finally 中持 `self.lock` 置 False；`message()` 在同锁内、ACTIVE/job 校验后检查标志，关闭时返回固定 `MESSAGE_RECEIPT_CLOSED`。截止线性化点是持锁赋值，不是函数返回的精确时刻；两者之间先取得锁的接收仍属于截止前消息。标志不加入 `_active_job()`，避免阻断截止前消息处理中的人工回答；inbox 仍按既有最终清理关闭。尾部 callback 在锁外，失败保留未出队项，不自动重放；有限队列不等于回调耗时有界。只实现09:11设计中的接收截止，逐项预算兜底/余项计数仍未实现。10项新增及27项既有纯内存回归通过，非真实线程、HTTP或持久化恢复验收；见 [plan 15:08](plan.md#2026-11-24-1508-消息接收截止子切片)。
+
+2026-11-24 14:08 验收边界补记：最新单值参数导出器与旧 `ui/` 经独立快照、合成报告、真实 Chromium 两视口联合复验；449 项投影/Node 回归、34 项高层检查通过。重复选项拒绝不替换已有报告；固定门禁与未绑定来源警告保持。临时服务仅白名单静态资源，测试访问 `/api/jobs` 得到404不代表功能工作台路由被删除或修改；GET日志也不是全局网络隔离证明。生产实现不变，详见 [plan 14:08](plan.md#2026-11-24-1408-导出器与只读-ui-联合复验)。
+
+2026-11-24 13:08 旧只读导出契约：三个必填选项 `--report/--out/--commit` 均只接受一次；`SingleValueAction` 配合 `argparse.SUPPRESS` 在解析时拒绝同值或异值重复，统一脱敏错误，不检查输入/输出文件。白名单 schema、固定门禁与未绑定来源声明不变，功能工作台不在本切片范围。449 项合成投影/Node 回归通过，非浏览器或真实执行验收；详见 [plan 13:08](plan.md#2026-11-24-1308-导出器重复参数拒绝)。
+
+2026-11-24 09:11 接收/终态契约：message 在应用锁内校验 ACTIVE 记录及内存 job，深拷贝入容量 64 的队列；返回 None 只表示接收，无幂等或投递确认。正常判空与终态提交共用应用锁，失败/异常/停止仍可能留下已接收余项；completed 与 passed 分开，最新结果按 SAFE_RESULT 投影。12 项纯内存测试通过，不覆盖真实 Store 持久化失败、重启、线程交错及默认执行链。后续设计是在 run_group 返回后持锁关闭接收，再按原 deadline/停止检查处理截止前余项，保留未出队项、不自动重放，只输出固定白名单计数；**尚未实现**，当前尾循环不变。源码仍 9 MEDIUM，完整 strict 及运行门禁未解锁，详见 [plan 09:11](plan.md#2026-11-24-0911-消息接收与终态契约收尾)。
+
+2026-11-24 08:11 排空审查：完成后的独立循环不受 pump 的 16 条批次约束，64 只限制瞬时积压；默认 post_message 前后检查原共享 deadline，角色 dispatch 另受累计上限控制。接收与正常终态提交共锁，但失败/异常/停止时已接收消息可能尚未投递，已出队回调不能被停止取消。Web recipients 拒绝 human-only，不能将 platform 的 human-only 路径当公共 Web 缺陷。8 项合成特征测试通过，生产未改；旧只读 UI 在补齐检查 PATH 中的已有 Node 后 437 passed，未新增浏览器验收，源码仍 9 MEDIUM。下一步先定义接收截止及余项语义，见 [plan 08:11](plan.md#2026-11-24-0811-完成后排空边界与只读-ui-复验)。
+
+2026-11-24 06:08 当前契约：`WebApplication._pump_messages(job, session, budget)` 每次最多 16 条，逐项出队前检查 stopping、inbox.closed 和 remaining_seconds；`_work` 的 pump 委托此方法。FIFO 与未出队消息保留，当前消息发送异常透传且不重试；无 session 时不出队。只在检查关闭状态时持 Condition，调用 post_message 时不持邮箱或应用锁。27 项纯内存测试通过；检查到调用间竞态仍在，答案可能等本批剩余消息，单次回调无硬超时，run_group 完成后的排空循环不变。源码扫描仍 9 MEDIUM，完整 strict/工作台/真实执行未验收，见 [plan 06:08](plan.md#2026-11-24-0608-消息-pump-有限批次)。
+
+2026-11-24 05:08 当时契约：HumanInbox.ask 在每轮 pump 前及返回后检查关闭/超时/答案，回调在 Condition 锁外，唤醒后先检查状态。11 项纯内存回归通过，限定 lint/diff 通过；检查与调用间竞态、阻塞回调不可抢占及消息批量上限仍未解决，不是硬超时保证。当前 52 Python 源码扫描仍 9 MEDIUM，strict 未通过；未运行完整 CLI 或工作台/真实执行验收，见 [plan 05:08](plan.md#2026-11-24-0508-humaninbox-回调前终态检查)。
+
+2026-11-24 03:08 修复前历史边界：HumanInbox 的 deadline/close 在 pump 返回后观察，不能抢占阻塞回调。消息队列 maxsize=64 限制瞬时积压，不限制一次排空总量；默认 session 的消息处理前后检查共享预算，但 bus 锁/fsync 没有硬超时保证。完成后 post_message 同样受共享预算约束，不能以 max_dispatches 限定 human-only 消息数。五项纯内存特征测试复现现状，非功能修复或整体终止性证明；见 [plan 03:08](plan.md#2026-11-24-0308-humaninbox-与消息循环边界审查)。
+
 > Status: living design · 更新于 2026-11-23；保留 v0 目标与历史修订，新 platform 当前实现见 §19 与 [MVP.md](MVP.md)。
 > 当前功能 UI 为 `mas.web` + `ui/app`，含任务、消息、审批、产物与 automation；§18 仅描述旧 `ui/` 根目录只读控制台。两者均沿用 Python 后端，不将旧只读限制套用到功能工作台。
 > §2–§13 是旧路线目标，§16–§18 保留当时实现快照；其中 PR2 Docker blocked、默认关闭的 multi-agent、memory 未实现均不概括新 MVP。后续 host-only 实测见主手册同日记录；SQLite 与 HITL 超时降级仍是旧设计。

@@ -56,7 +56,7 @@ function taskStatus(task) {
 }
 
 function matchesTaskStatus(task, status) {
-  // passed 是独立的已知判定；未知崩溃状态不等于 false，也不否定 passed。
+  // passed is an independent known verdict; unknown crash status is not false and does not invalidate passed.
   return status === 'all' || (status === 'passed' && task.passed && task.crashed !== true)
     || (status === 'failed' && (!task.passed || task.crashed === true))
     || (status === 'crashed' && task.crashed === true)
@@ -97,14 +97,14 @@ function validateReport(data) {
   checkFields(data.source, {
     commit: string,
     backend: (value) => ['live', 'fake', 'stub'].includes(value),
-    // 旧 schema1 投影可以缺少此字段，但绝不从 backend 补猜来源。
+    // Older schema1 projections may omit this field; never infer provenance from backend.
     token_source: (value) => value === undefined || [
       'provider_usage_or_conservative_reservation', 'synthetic_fixture', 'none', 'unknown'
     ].includes(value),
     split: string,
     started_at: string
   }, 'source');
-  // 旧 schema1 可缺整个 budget；一旦提供对象，八个白名单字段必须齐全。
+  // Older schema1 projections may omit budget entirely; a supplied object must contain all eight allowlisted fields.
   if (data.budget !== undefined && data.budget !== null) {
     checkFields(data.budget, {
       max_turns: nullableCount, max_calls: nullableCount, max_tokens: nullableCount,
@@ -113,7 +113,7 @@ function validateReport(data) {
       multi_agent: (value) => value === null || boolean(value)
     }, 'budget');
   }
-  // 旧投影可缺整个协议；提供对象则八字段齐全，不由 source.split 补猜。
+  // Older projections may omit the entire protocol; a supplied object must contain all eight fields, with none inferred from source.split.
   if (data.evaluation_protocol !== undefined && data.evaluation_protocol !== null) {
     checkFields(data.evaluation_protocol, {
       schema_version: (value) => value === null || value === 2,
@@ -143,9 +143,9 @@ function validateReport(data) {
     calls: nullableCount, tokens: nullableCount, usage_complete: boolean,
     elapsed_s: nullableDuration, failure_class: string
   }, `tasks[${index}]`));
-  // 静态投影没有可信验收渠道；即使 JSON 声称 passed，也不能显示门禁通过。
+  // Static projections have no trusted acceptance channel; never display a passed gate even if the JSON claims passed.
   require(Array.isArray(data.gates), 'gates');
-  // 四项门禁必须各出现一次；拒绝用遗漏、重复或未知 ID 隐藏阻断项。
+  // Each of the four gates must appear exactly once; reject omissions, duplicates, or unknown IDs that could hide blockers.
   const expectedGateIds = new Set(['baseline', 'docker', 'multi-agent', 'memory']);
   require(data.gates.length === expectedGateIds.size, 'gates 必须包含四项门禁');
   const seenGateIds = new Set();
@@ -174,7 +174,7 @@ function activateView(name, focusTab = false) {
 }
 
 function navigationTarget(key, index, horizontal) {
-  // 只接管当前布局轴上的方向键；水平导航保留上下键的原生滚动。
+  // Handle only arrow keys along the current layout axis; horizontal navigation preserves native scrolling for Up/Down.
   if (key === (horizontal ? 'ArrowRight' : 'ArrowDown')) return (index + 1) % tabs.length;
   if (key === (horizontal ? 'ArrowLeft' : 'ArrowUp')) return (index - 1 + tabs.length) % tabs.length;
   if (key === 'Home') return 0;
@@ -306,7 +306,7 @@ function fillFailureFilter() {
   const select = byId('failure-filter');
   values.forEach((value, index) => {
     const option = element('option', '', failureLabel(value));
-    // 使用索引作为筛选值，避免报告里的 "all" 与保留选项冲突。
+    // Use indices as filter values so "all" in the report cannot collide with the reserved option.
     option.value = String(index);
     option.dataset.failure = value;
     select.append(option);

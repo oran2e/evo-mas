@@ -1,7 +1,7 @@
-"""扩展池协议测试：15 个任务、5 个家族，每族至少 3 个任务。
+"""Expanded-pool protocol tests: 15 tasks across 5 families, with at least 3 tasks per family.
 
-等比分配提供完整的家族覆盖，但各 split 共享家族，并非家族互斥的
-独立 holdout。测试仅使用 fake 回放，不涉及真实模型。
+Equal allocation provides full family coverage, but all splits share families and do not
+form an independent, family-disjoint holdout. Tests use only fake replay, not real models.
 """
 from __future__ import annotations
 
@@ -43,7 +43,7 @@ def _pool() -> list[dict[str, str]]:
 
 
 class TestPoolShape:
-    """每族至少 3 个任务才能在三等分时覆盖所有 split。"""
+    """Each family needs at least 3 tasks to cover all splits under an equal three-way allocation."""
 
     def test_at_least_fifteen_tasks(self):
         assert len(_task_files()) >= 15
@@ -87,7 +87,7 @@ class TestPoolShape:
 
 
 class TestWithinFamilyManifest:
-    """等比分配的任务 ID 互斥，但每一对 split 都共享全部五个家族。"""
+    """Equal allocation produces disjoint task IDs, but every pair of splits shares all five families."""
 
     def test_equal_split_shares_all_five_families(self):
         manifest = build_manifest(_pool(), seed=20261116, ratios=(1 / 3, 1 / 3, 1 / 3))

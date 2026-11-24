@@ -39,7 +39,7 @@ class AgentTests(unittest.TestCase):
         TEST_TEMP.mkdir(parents=True, exist_ok=True)
         if not TEST_TEMP.is_dir():
             raise AssertionError("dedicated test directory must exist")
-        # 只创建本项目专用目录，不触发系统临时目录扫描或清理。
+        # Create only a project-specific directory; do not trigger system temporary-directory scanning or cleanup.
         self.root = Path(tempfile.mkdtemp(prefix="agent-", dir=TEST_TEMP))
         self.tools = ObservedTools(self.root)
         self.budget = Budget(10, 2_000_000, 60)

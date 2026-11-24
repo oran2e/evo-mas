@@ -16,7 +16,7 @@ MAX_GOAL_LENGTH = 2048
 MAX_LESSON_LENGTH = 4096
 MAX_QUERY_LENGTH = 4096
 MAX_FILE_BYTES = 4 * 1024 * 1024
-# 小写标识避免大小写不敏感文件系统上的 agent 文件名碰撞。
+# Lowercase identifiers avoid agent filename collisions on case-insensitive file systems.
 _AGENT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
 _RECORD_KEYS = {"task_id", "goal", "outcome", "lesson", "verified"}
 
@@ -61,12 +61,13 @@ def _terms(text: str) -> set[str]:
 
 
 class MemoryStore:
-    """每个 agent 的有界经验数据；不执行内容，也不充当系统指令。
+    """Bounded experience data per agent; never execute its contents or treat them as system instructions.
 
-    root 必须位于受信目录树，路径任何部分均不可是符号链接。
-    task_id 仅是必填来源引用；调用方负责核验来源和显式提供 verified，
-    本类不会独立验证事实。同一 root/agent 的访问通过独立文件锁跨线程、进程串行化。
-    无效输入、损坏存储和不安全路径抛出 ValueError，不静默重置。
+    root must be in a trusted directory tree with no symlinks in any path component.
+    task_id is only a required provenance reference; callers must verify provenance and explicitly
+    supply verified. This class does not independently verify facts. A separate file lock serializes
+    access to the same root/agent across threads and processes. Invalid input, corrupt storage,
+    and unsafe paths raise ValueError rather than silently resetting data.
     """
 
     def __init__(self, root: Path, agent_id: str):
@@ -87,7 +88,7 @@ class MemoryStore:
 
     @contextmanager
     def _root_fd(self, *, create: bool = False) -> Iterator[int]:
-        # 逐层使用目录描述符和 O_NOFOLLOW，避免 resolve() 掩盖符号链接。
+        # Use directory descriptors and O_NOFOLLOW at each level so resolve() cannot conceal symlinks.
         flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
         directory = None
         try:
@@ -122,8 +123,8 @@ class MemoryStore:
 
     @contextmanager
     def _locked(self, directory: int) -> Iterator[None]:
-        # 锁文件不替换、不删除，避免等待者与新调用锁住不同 inode。
-        # 每次独立 open，使同进程线程也通过 flock 互斥。
+        # Never replace or delete the lock file, which could make waiters and new callers lock different inodes.
+        # Open independently on each call so flock also provides mutual exclusion between threads in the same process.
         flags = os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
         try:
             descriptor = os.open(
@@ -144,7 +145,7 @@ class MemoryStore:
                 raise ValueError("记忆锁文件已被替换")
             yield
         finally:
-            # 关闭描述符同时释放锁，异常路径也不会遗留持锁状态。
+            # Closing the descriptor also releases the lock, including on exception paths.
             os.close(descriptor)
 
     def _load(self, directory: int) -> list[dict]:
@@ -203,7 +204,7 @@ class MemoryStore:
             self._check_file(current)
             if (current.st_dev, current.st_ino) != (written.st_dev, written.st_ino):
                 raise ValueError("临时记忆文件已被替换")
-            # 替换前重新验证现有文件，不覆盖损坏或被换成链接的记录。
+            # Revalidate the existing file before replacement; do not overwrite corrupt records or records replaced with symlinks.
             self._load(directory)
             os.replace(temporary, self._filename, src_dir_fd=directory, dst_dir_fd=directory)
             os.fsync(directory)
@@ -216,7 +217,7 @@ class MemoryStore:
     def record(
         self, task_id: str, goal: str, outcome: str, lesson: str, *, verified: bool
     ) -> None:
-        """保存带来源的经验；保留最新 128 条，不截断文本或自动标记验证。"""
+        """Save experience with provenance; retain the latest 128 entries without truncating text or automatically marking it verified."""
         entry = {"task_id": task_id, "goal": goal, "outcome": outcome,
                  "lesson": lesson, "verified": verified}
         _validate_record(entry)
@@ -225,7 +226,7 @@ class MemoryStore:
             self._save(directory, (records + [entry])[-MAX_RECORDS:])
 
     def retrieve(self, query: str, limit: int = 3) -> list[dict]:
-        """按匹配词项数排序，同分优先较新；结果始终是不受信数据。"""
+        """Rank by the number of matching terms, preferring newer entries on ties; results are always untrusted data."""
         _text(query, "query", MAX_QUERY_LENGTH)
         if type(limit) is not int or not 0 <= limit <= MAX_RECORDS:
             raise ValueError(f"limit 必须是 0–{MAX_RECORDS} 的整数")

@@ -1,7 +1,7 @@
-"""确定性的族内分层划分；公开开发任务的划分不构成独立泛化评估。
+"""Deterministic within-family stratified splits; splitting public development tasks is not an independent generalization evaluation.
 
-覆盖完整性、任务 ID 互斥和家族互斥分别记录。未提供模板元数据时，
-不声明模板互斥；空 split 也不作为有效 holdout 的证据。
+Record coverage completeness, task-ID disjointness, and family disjointness separately.
+Without template metadata, do not claim template disjointness; empty splits are not evidence of a valid holdout.
 """
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def _derived_metadata(tasks: list[dict[str, str]], names: list[str] | tuple[str,
         coverage[task["family"]][task["split"]] += 1
     family_sets = {name: {family for family, row in coverage.items() if row[name]}
                    for name in names}
-    # 逐对记录实际家族集合交集，避免三方交集为空掩盖两方重叠。
+    # Record actual pairwise family intersections so an empty three-way intersection cannot hide pairwise overlap.
     overlap = {left: {right: sorted(family_sets[left] & family_sets[right])
                       for right in names[index + 1:]}
                for index, left in enumerate(names[:-1])}
@@ -132,7 +132,7 @@ def _derived_metadata(tasks: list[dict[str, str]], names: list[str] | tuple[str,
 def build_manifest(tasks: list[dict[str, str]], *, seed: int = 20261116,
                    ratios: tuple[float, ...] = DEFAULT_RATIOS,
                    names: tuple[str, ...] = SPLIT_NAMES) -> dict[str, Any]:
-    """按族内最大余数法分配，以 seed 与唯一 ID 排序，不执行家族分组划分。"""
+    """Allocate within each family using the largest-remainder method, ordered by seed and unique ID; do not split by family groups."""
     _validate_config(seed, names, ratios)
     if not isinstance(tasks, list) or not 1 <= len(tasks) <= MAX_TASKS:
         raise SplitError("invalid_task_pool")
@@ -171,7 +171,7 @@ def build_manifest(tasks: list[dict[str, str]], *, seed: int = 20261116,
 
 
 def validate_manifest(manifest: Any) -> dict[str, Any]:
-    """校验 v2 结构并重算派生元数据；digest 不能替代语义校验。"""
+    """Validate the v2 structure and recompute derived metadata; a digest does not replace semantic validation."""
     if (not isinstance(manifest, dict)
             or type(manifest.get("schema_version")) is not int
             or manifest["schema_version"] != _SCHEMA_VERSION):
@@ -186,7 +186,7 @@ def validate_manifest(manifest: Any) -> dict[str, Any]:
     if not isinstance(names, list):
         raise SplitError("invalid_manifest_names")
     ratios = manifest["ratios"]
-    # 先验证 names，避免非字符串元素在 set 或字典索引处抛出非协议异常。
+    # Validate names first to prevent non-string elements from raising non-protocol errors in set or dictionary operations.
     _validate_names(names)
     if not isinstance(ratios, dict) or set(ratios) != set(names):
         raise SplitError("invalid_manifest_ratios")
@@ -211,7 +211,7 @@ def validate_manifest(manifest: Any) -> dict[str, Any]:
             raise SplitError("manifest_duplicate_id")
         ids.add(task["id"])
     for key, expected in _derived_metadata(tasks, names).items():
-        # JSON 表示比较也会拒绝把布尔值伪装为 0/1、把计数改成浮点数。
+        # Comparing JSON representations also rejects booleans masquerading as 0/1 and counts changed to floats.
         if _canonical(manifest[key]) != _canonical(expected):
             raise SplitError("manifest_" + key + "_mismatch")
     return manifest

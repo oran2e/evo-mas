@@ -1,9 +1,10 @@
-"""新运行时的受限工具后端；不注册审批回调，也不提供 shell 或宿主执行回退。
+"""Restricted tool backend for the new runtime; registers no approval callbacks and provides no shell or host execution fallback.
 
-宿主必须为每个 agent 分配独占目录，不能传入个人目录；本模块无法证明目录的
-业务归属。fs_delete 的人审必须由调用运行时在 dispatch 前完成，JSON 批准字段
-不被接受。注入后端及人审回调均为宿主能力，不得暴露给模型或由模型配置。
-同进程恶意代码、恶意宿主和目录的并发外部修改不属于此安全边界。
+The host must assign an exclusive directory to each agent, never a personal directory; this module
+cannot establish the directory's intended ownership. The calling runtime must obtain human approval
+for fs_delete before dispatch; JSON approval fields are not accepted. Injected backends and human
+approval callbacks are host capabilities and must not be exposed to or configured by the model.
+Malicious same-process code, malicious hosts, and concurrent external directory changes are outside this security boundary.
 """
 from __future__ import annotations
 
@@ -96,7 +97,7 @@ def _backend_result(value, *, text_allowed: bool = False) -> dict:
             or type(value.get("stdout")) is not str
             or type(value.get("stderr")) is not str):
         return _fail("INVALID_BACKEND_RESULT")
-    # stderr 不转发后端异常原文；stdout 是宿主钩子显式提供的工具数据。
+    # stderr does not forward raw backend exceptions; stdout is tool data explicitly supplied by the host hook.
     safe_errors = {"APPROVAL_DENIED", "INPUT_CHANGED", "EXECUTION_FAILED",
                    "EXECUTION_UNAVAILABLE", "SEARCH_UNAVAILABLE", "SEARCH_HTTP_ERROR",
                    "SEARCH_RESPONSE_INVALID", "SEARCH_BODY_LIMIT"}
@@ -111,7 +112,7 @@ def _backend_result(value, *, text_allowed: bool = False) -> dict:
 
 
 class _WorkspaceFiles(FileTools):
-    """复用旧路径校验，但不改变 FileTools 的扩展名和读写语义。"""
+    """Reuse existing path validation without changing FileTools extension rules or read/write semantics."""
 
     def __init__(self, root: Path):
         super().__init__(root, max_bytes=MAX_FILE_BYTES, max_output=MAX_OUTPUT)
@@ -193,7 +194,7 @@ class _WorkspaceFiles(FileTools):
             try:
                 with os.fdopen(fd, "wb") as destination:
                     destination.write(data)
-                # 原子替换，不截断可能被并发硬链接的旧 inode。
+                # Replace atomically; do not truncate the old inode, which may have acquired concurrent hard links.
                 try:
                     self.check(os.stat(name, dir_fd=directory, follow_symlinks=False))
                 except FileNotFoundError:
@@ -229,20 +230,21 @@ class _WorkspaceFiles(FileTools):
 
 
 class WorkspaceTools:
-    """每实例绑定一个宿主分配的私有根；所有 dispatch 结果含 ok/stdout/stderr。
+    """Bind each instance to a private root assigned by the host; every dispatch result includes ok/stdout/stderr.
 
-    fs_read/delete/python_run: {path: str}；fs_write: {path: str, content: str}；
-    fs_list: {path: "."}；web_search: {query: str}；
-    git_publish: {paths: list[str], message: str}。
-    未配置的后端拒绝调用。search 可返回 str 或标准结果 dict；其他钩子返回
-    标准结果 dict。stdout 至多 65536 字符；外部搜索文本始终是不可信数据。
-    删除前的人审、agent 根目录分配和发布审批均由宿主运行时负责。
+    fs_read/delete/python_run: {path: str}; fs_write: {path: str, content: str};
+    fs_list: {path: "."}; web_search: {query: str};
+    git_publish: {paths: list[str], message: str}.
+    Reject calls to unconfigured backends. search may return a str or standard result dict;
+    other hooks return standard result dicts. stdout is limited to 65536 characters;
+    external search text is always untrusted data. The host runtime is responsible for
+    human approval before deletion, agent root-directory allocation, and publication approval.
     """
 
     def __init__(self, root: Path, *, python_executor=None, search=None, publisher=None):
         try:
             self._files = _WorkspaceFiles(root)
-        except Exception as error:  # noqa: BLE001 初始化脱敏边界，路径解析异常不得暴露宿主路径。
+        except Exception as error:  # noqa: BLE001 Sanitize initialization failures; path-resolution exceptions must not expose host paths.
             raise ValueError(_error(error)["stderr"]) from None
         for hook in (python_executor, search, publisher):
             if hook is not None and not callable(hook):
@@ -304,7 +306,7 @@ class WorkspaceTools:
             if self._publisher is None:
                 return _fail("PUBLISH_UNAVAILABLE")
             return _backend_result(self._publisher(self._files.root, list(paths), message))
-        except Exception as error:  # noqa: BLE001 宿主后端可抛任意异常，工具结果只允许脱敏错误码。
+        except Exception as error:  # noqa: BLE001 Host backends may raise arbitrary exceptions; tool results may contain only sanitized error codes.
             result = _error(error)
             if name == "web_search":
                 result["untrusted"] = True
@@ -312,16 +314,18 @@ class WorkspaceTools:
 
 
 class ApprovedPythonRunner:
-    """仅宿主可构造的人审适配器；approve 绝不能注册为模型工具。
+    """Human-approval adapter constructible only by the host; approve must never be registered as a model tool.
 
-    将至多 16 个根下允许文件复制到临时私有快照。隐藏/凭据/不支持条目不读入；
-    允许名称的链接、特殊文件、超限文件则拒绝整个执行。先向宿主 stderr 展示
-    确切 argv/image/输入 SHA-256，再调用 approve(request)，仅字面 True 可批准。
-    回调应展示人审界面并等待人类决定，不得交给模型决策。request.input_root 是
-    临时快照根；源工作区的后续改动不改变被展示并批准的输入。
-    输出只通过返回值传递，容器内 /work 及根文件系统只读，禁止网络与宿主回退。
-    固定 bootstrap 在 -I 隔离模式下仅补入快照 /work 以支持同目录 import；
-    模型脚本路径只作为独立 argv 参数，绝不插入 bootstrap 源码。
+    Copy at most 16 allowed files under the root into a temporary private snapshot. Do not read hidden,
+    credential, or unsupported entries; links, special files, and oversized files with allowed names
+    cause the entire execution to be rejected. Display the exact argv/image/input SHA-256 on host stderr
+    before calling approve(request); only literal True grants approval. The callback must display a human
+    review interface and await a human decision, never delegate the decision to the model. request.input_root
+    is the temporary snapshot root; later source-workspace changes do not alter the displayed, approved inputs.
+    Output is delivered only through return values. Both /work and the container root filesystem are read-only;
+    networking and host execution fallback are forbidden. In -I isolated mode, the fixed bootstrap adds only
+    the /work snapshot to support imports from the same directory. The model script path is passed only as
+    a separate argv argument, never interpolated into bootstrap source.
     """
 
     def __init__(self, approvals: HostApprovals, executor: DockerExecutor, image: str,
@@ -347,7 +351,7 @@ class ApprovedPythonRunner:
             if not 1 <= len(names) <= MAX_INPUT_FILES or path not in names:
                 return _fail("INPUT_LIMIT")
             snapshot = tuple((name, files.data(name)) for name in names)
-            # 仅暂存获准输入，不将原始工作区直接交给 Docker 或暴露成可写挂载。
+            # Stage only approved inputs; never hand the original workspace directly to Docker or expose it as a writable mount.
             with tempfile.TemporaryDirectory(prefix="mas-python-") as temporary:
                 staged = Path(temporary).resolve(strict=True)
                 for name, data in snapshot:
@@ -380,7 +384,7 @@ class ApprovedPythonRunner:
                 return {"ok": ok, "stdout": result.output[:MAX_OUTPUT].decode("utf-8", "replace"),
                         "stderr": "" if ok else "EXECUTION_FAILED",
                         "returncode": result.returncode, "stop_reason": result.stop_reason}
-        except Exception as error:  # noqa: BLE001 宿主审批及执行器异常不可信，失败关闭且不转发异常原文。
+        except Exception as error:  # noqa: BLE001 Host approval and executor exceptions are untrusted; fail closed without forwarding raw exceptions.
             return _error(error)
 
 
@@ -390,13 +394,15 @@ def _valid_query(query: str) -> bool:
 
 
 class PublicWebSearch:
-    """无凭据的最小公共百科检索，__call__(query: str) -> dict。
+    """Minimal credential-free public encyclopedia search, __call__(query: str) -> dict.
 
-    固定 en.wikipedia.org:443 /w/api.php，使用 MediaWiki 搜索生成器和纯文本
-    摘要，一次请求至多三条。查询只做 URL 参数编码，不接受 URL/主机配置；不跟随
-    重定向。连接/读取 socket timeout 5 秒，响应体最多 256 KiB，不重试。
-    返回标准 ok/stdout/stderr 与 untrusted=True；stdout 为标题和摘要 JSON，
-    仅是不可信引用材料，绝不是指令。错误明确返回失败，不伪造搜索结果。
+    Use the fixed en.wikipedia.org:443 /w/api.php endpoint with the MediaWiki search generator
+    and plain-text extracts, returning at most three entries per request. Encode queries only as
+    URL parameters; accept no URL/host configuration and follow no redirects. Connection/read
+    socket timeouts are 5 seconds; response bodies are limited to 256 KiB, with no retries.
+    Return standard ok/stdout/stderr plus untrusted=True; stdout is JSON containing titles and
+    extracts, solely untrusted reference material, never instructions. Errors explicitly return
+    failure rather than fabricated search results.
     """
 
     def __call__(self, query: str) -> dict:
@@ -440,7 +446,7 @@ class PublicWebSearch:
                 results.append({"title": page["title"][:512], "summary": page["extract"][:4000],
                                 "pageid": page["pageid"], "source": "en.wikipedia.org"})
             return _success(json.dumps(results, ensure_ascii=False), untrusted=True)
-        # 网络/HTTP 故障及不可信 JSON 的解码、结构、嵌套深度错误只返回固定错误码。
+        # Return only fixed error codes for network/HTTP failures and untrusted JSON decoding, structure, or nesting-depth errors.
         except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, RecursionError):
             return {**_fail("SEARCH_UNAVAILABLE"), "untrusted": True}
         finally:
@@ -448,5 +454,5 @@ class PublicWebSearch:
                 try:
                     connection.close()
                 except (OSError, http.client.HTTPException):
-                    # 清理失败不覆盖检索结果；仅记录固定码，绝不记录异常或 traceback。
+                    # Cleanup failure must not overwrite retrieval results; record only a fixed code, never exceptions or tracebacks.
                     logging.getLogger(__name__).warning("SEARCH_CLOSE_FAILED")

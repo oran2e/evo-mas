@@ -1,5 +1,157 @@
 # Execution Plan — end to end
 
+### 2026-11-24 23:08 导出目录信任契约
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；既有43项tracked修改及5项untracked保留。项目cwd进程为WorkBuddy Electron及其Node子进程；7个编辑目标二次采样稳定，未观察持续外部写入，不构成排他锁。
+- 仅补 `atomic_write` docstring及输入/输出CLI help，明确文件本身拒绝符号链接不等于祖先拒绝：父目录及祖先须可信且稳定。没有修改I/O算法或实现目录竞态修复。
+- 新增5个实例：稳定符号链接祖先输入/输出两例；fsync后、replace前切换父目录两例；help前提声明一例。切换后原目录临时投影残留：新目录无同名临时文件时返回1；若复用同名文件，当前实现可返回0并将该文件作为输出。仅在pytest私有合成目录执行真实文件操作与确定性注入，明确记录不可信目录下的限制，不把危险行为当作安全保证。
+- 本轮投影/Node契约 **468 passed / 0 skipped（1.56s）**；限定Ruff `E4,E7,E9,F,I`、旧UI JS语法、diff检查通过，验收87项指纹稳定。53源码扫描仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过；扫描退出0不表示strict通过，完整strict/hygiene及全套未跑。独立只读复核无阻断发现。
+- 证据 `.workbuddy/outputs/evidence-20261124-2308-directory-contract.json`；复用已审查的 `check-export-success-20261124-2208.py`，传入新证据路径即可重跑且拒绝覆盖。历史浏览器结果不计本轮，本轮无浏览器/HTTP/Docker/live、凭据、安装、拉镜像或提交发布操作。
+- 下一步设计基于目录描述符的创建/替换/清理与目录身份契约，明确祖先解析和平台支持范围后再实现；重复lstat并不能消除TOCTOU。当前不支持不可信或并发变动目录，也不承诺目录fsync/断电持久性。可信来源绑定、完整视觉/无障碍和Store恢复继续待办。
+
+### 2026-11-24 22:08 导出成功后的临时路径释放
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；43项tracked修改及5项untracked保留。本轮只改导出器成功替换后清理、补4项测试、同步五主文档。进程检查限定命令名/cwd，源码两次指纹一致；验收前后87项指纹稳定，采样不构成排他锁。
+- `atomic_write` 在 `os.replace` 正常返回后将 `temporary` 置None，不再unlink已消耗的临时路径。避免成功输出因多余清理报错而返回失败，也避免删除该路径随后创建的独立文件。替换前失败仍沿用原单次清理及脱敏错误，不自动重试。
+- 新增4实例：成功替换后清理拒绝/临时路径复用 × 输出已有/缺失。真实replace配合确定性交错，断言退出0、输出精确等于白名单投影、输入不变、不调用unlink、复用文件保留。修复前 **4 failed / 459 deselected（0.18s）**；修复后整份投影/Node契约 **463 passed / 0 skipped（1.70s）**。
+- 限定Ruff `E4,E7,E9,F,I`、旧UI JS语法和diff-check通过。53源码规则扫描仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过，未执行完整strict/hygiene或全套。独立只读复核未发现新增阻断问题。
+- 输出目录及其祖先仍须可信、稳定；当前路径式检查/替换未锁定父目录身份，未新增目录fsync，替换前失败清理竞态仍未解决。本轮不是恶意目录、真实线程竞态、真实权限故障、断电持久性或异步中断证明，也不外推到工作台Store。
+- 证据 `.workbuddy/outputs/evidence-export-success-20261124-2208-{red,green}.json`，复现脚本 `check-export-success-20261124-2208.py` 接受新证据路径并拒绝覆盖。下一步独立定义父目录信任及路径变更契约；来源绑定、完整视觉/无障碍和Store恢复继续待办。
+- 无浏览器/HTTP/Docker/live、凭据/敏感转录读取、安装、拉镜像、提交/推送/合并/部署或用户文件删除；未将历史运行结果作为本轮验收。
+
+### 2026-11-24 21:08 导出清理失败边界
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty，43项tracked修改和5项untracked保留；本轮仅新增6项测试及同步五主文档，生产实现/UI未改。进程检查只读cwd/可执行文件名，不读取参数或环境；编辑前测试指纹一致，验收前后87项源码/文档一致，未观察持续写入，采样不构成排他锁。
+- `tests/test_ui_report.py` 新增部分写入/fsync/replace失败叠加unlink PermissionError × 输出存在/不存在。验证固定脱敏stderr、exit 1、输入不变、旧输出保留或仍不存在、一次清理无重试、残留临时文件及已关闭描述符；完整残留与白名单投影精确相等，部分残留为合成JSON前缀，原始transcript canary不进入残留。
+- 实测 **459 passed / 0 skipped / 1.60s**；限定Ruff `E4,E7,E9,F,I`、旧UI JS语法及diff-check通过。53源码扫描仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过；未运行完整strict/hygiene或全套。扫描exit 0仅表示完成。
+- 现有代码已满足这些断言，无产品修复及red阶段。清理失败仍可能遗留部分或完整投影；固定错误不向调用者证明清理成功。仅合成异常、顺序执行和临时目录，不代表真实权限故障、所有字段绝无敏感内容、目录竞态、断电持久性或替换成功后清理异常的完整语义。测试残留保留于本轮合成工作区，不删除用户文件。
+- 证据 `.workbuddy/outputs/evidence-export-cleanup-20261124-2108.json`；复现脚本 `check-export-cleanup-20261124-2108.py` 接受新证据路径、拒绝覆盖，使用最小子进程环境并传播失败/指纹变化。
+- 下一步优先审查成功replace后的清理调用语义与输出目录信任边界，再决定是否需要最小修复；可信来源/完整视觉、Store恢复及执行门禁仍待办。本轮无浏览器/HTTP/Docker/live、凭据/敏感转录读取、安装、拉镜像、提交/推送/合并/部署或用户文件删除；历史浏览器/Docker/live结果不计本轮验收。
+
+### 2026-11-24 20:08 导出替换前故障契约
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；43项tracked与5项untracked既有改动保留。编辑前两次63项指纹相同，验收前后及文档同步前87项指纹相同，未观察持续外部写入；采样不构成排他锁。进程检查只输出脱敏标识，未调用已有服务。
+- 仅在 `tests/test_ui_report.py` 新增4项参数化实例：部分JSON写入后抛错、临时文件fsync抛错，各覆盖输出已存在/不存在。验证不调用replace、输入字节不变、旧输出完整保留或输出仍不存在、临时文件清理和固定脱敏stderr。产品导出器与两套UI均未改。
+- 实测 `tests/test_ui_report.py` **453 passed / 0 skipped / 1.65s**，包含已有Node契约；限定Ruff `E4,E7,E9,F,I`、旧UI JS语法及diff-check通过。53源码扫描 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过；未跑完整strict/hygiene或全套。扫描exit 0仅表示完成。
+- 故障由测试注入，使用合成报告和临时文件；不代表真实磁盘故障、断电持久性、父目录fsync、并发路径替换或清理自身失败验收。没有产品缺陷修复，故不制造red阶段。此前浏览器结果不计本轮。
+- 证据 `.workbuddy/outputs/evidence-export-io-20261124-2008.json`，复现脚本 `check-export-io-20261124-2008.py` 使用最小环境、拒绝覆盖证据并传播失败/指纹变化；收尾证据另存 `evidence-export-io-20261124-2008-closeout.json`。
+- 下一步可独立审查输出目录/清理失败边界，或来源可信绑定与完整视觉/无障碍；Store缓存/磁盘及调度恢复仍待办。不重复同一UI矩阵，不扩大执行权限。本轮无浏览器/HTTP/Docker/live、凭据/敏感转录读取、安装、拉镜像、提交/推送/合并/部署或用户文件删除。
+
+### 2026-11-24 19:08 终态写入失败的进程内状态契约
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty，进入时43项tracked修改、5项untracked全部保留。修改 `mas/web.py` 和既有 `tests/test_web_receipt_cutoff.py`，同步五主文档。仓库cwd检查及编辑目标两次指纹未观察外部变化；验收前后87项源码/文档稳定，不构成排他锁。
+- `_finish_job` 在应用锁内只尝试一次终态 `store.status`；写入异常不再进入第二次失败写入，改为宿主固定 `STATE_PERSISTENCE_UNKNOWN`、failed/passed=False，保留pending/unknown消息计数。finally仍关闭inbox、清理running。中间状态写入不在该单次终态保证内。
+- `state()` 仅对故障job投影 `status=failed`、`stored_status`、`persistence_status=unknown`；不修改Store快照。stored_status仅为Store内存缓存，不是磁盘事实。故障job拒绝message/answer/followup；成功路径不增加上述状态字段，正常followup条件保留。未新增HTTP入口，未修改UI。
+- 底层 `_commit` 可在replace之后、目录fsync期间失败，因此不宣称落盘失败/成功，不自动补写或重放。Store缓存/磁盘仍可能遗留running或终态，内存标记不跨重启；调度器、启动/关闭及中间状态失败恢复未解决。真实磁盘故障、重启、线程交错与阻塞硬超时不在本轮验收内。
+- 调整2项旧特征断言、新增8实例。red **9 failed / 27 passed（0.27s）**，其中1项字段缺失；初次green **36 passed（0.11s）**。独立静态复核无阻断问题，按建议补投递抛错+终态写入失败组合，最终 **37 passed（0.11s）**；既有inbox/pump **27 passed / 106 deselected（0.16s）**，均0 skipped。全部使用内存Store/session/Budget替身，直接调用state投影，不启动服务器或后端。
+- 限定Ruff `E4,E7,E9,F,I`、diff-check通过；53源码扫描仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过，未执行完整strict/hygiene CLI或全套。扫描exit 0仅表示完成。
+- 证据 `.workbuddy/outputs/evidence-persistence-20261124-1908-{red,green,final}.json`；复现脚本 `check-persistence-20261124-1908.py` 拒绝覆盖已有证据、最小环境并传播失败/哈希变化。下方旧状态保留为历史。
+- 下一步独立审查Store提交后的缓存/磁盘不确定性及调度恢复契约，不直接扩大真实运行。可信来源、完整视觉/无障碍、Docker批准镜像和执行门禁、额外live许可继续保留。本轮无HTTP/浏览器/Docker/live、凭据/敏感转录、安装、提交/推送/合并/部署/删除操作。
+
+### 2026-11-24 18:08 已有消息计数独立复验收尾
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；保留43项tracked修改与5项untracked。发现 `mas/web.py`、`tests/test_web_receipt_cutoff.py` 已有17:20–17:23计数改动，而文档仍停在16:08；本轮不改产品、正式测试或UI，只独立复验并同步五主文档。进程cwd检查、目标两次指纹与验收前后87项源码/文档哈希未观察持续外部变化；续接编辑前再次一致，不构成排他锁证明。
+- 已有实现由宿主生成两个字段：`pending_message_count` 为快照时仍未出队数量；`message_delivery_unknown_count` 在callback前累加、正常返回减回、异常保留，支持worker内重入。结果先深拷贝SAFE_RESULT字段，再加宿主计数；会话伪造同名字段和白名单外消息正文不能覆盖或进入结果。正常返回/unknown为零不等于真实送达，不能据此推断全部SAFE_RESULT内容均无敏感信息。
+- 本轮实际执行 `tests/test_web_receipt_cutoff.py`：**29 passed in 0.10s / 0 skipped**；`tests/test_web.py -k "test_message_batch or test_inbox_"`：**27 passed / 106 deselected in 0.15s / 0 skipped**。覆盖未出队/异常未知分离、会话伪造计数、重入和存储失败等现有回归。新增的11个计数实例属于本轮开始前已有工作，不归为本轮新增；不使用17:08旧red/green证据替代本轮结果。
+- 内存Store/session/固定Budget替身，不构造真实应用或Store，不启动模型/工具/HTTP；确定性交错不是实际线程并发、真实时钟或持久化验收。独立审查确认停止路径不生成新结果计数；计数不持久化、不支持重启恢复或自动重放。连续store.status失败可使第二次异常外逸，finally清理后可能遗留running记录，留待独立状态契约切片；不承诺阻塞callback/锁/fsync硬超时。
+- `mas/web.py`、计数测试和本轮复现脚本的限定Ruff `E4,E7,E9,F,I` 通过；diff-check通过。仅调用 `python_files()`/`scan_code()`：53 Python文件仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过。扫描exit 0只代表完成，未执行完整hygiene/strict CLI或全套，未修改规则或加豁免。
+- 本轮证据 `.workbuddy/outputs/evidence-counts-closeout-20261124-1808.json`；脚本 `.workbuddy/outputs/check-counts-closeout-20261124-1808.py`，最小子进程环境、禁用插件自动加载与缓存，拒绝覆盖既有证据，传播子命令失败或哈希变化。重跑须复制脚本并改新证据文件名，不覆盖本轮记录。
+- 未重复旧只读UI浏览器矩阵，未运行HTTP/浏览器/Docker/live或付费实验，未读取凭据/敏感转录，未安装/拉镜像/提交/推送/合并/部署/删除。后续优先用纯内存故障注入定义连续存储失败的状态一致性契约；可信来源绑定、完整视觉/无障碍、真实Docker批准镜像与执行门禁、额外live许可继续保留。
+
+### 2026-11-24 16:08 尾循环出队前预算兜底
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；保留43项tracked修改及5项untracked。只修改 `mas/web.py` 尾循环6行、既有 `tests/test_web_receipt_cutoff.py` 增补8实例及五主文档；不改UI/导出器/HTTP入口。进程工作目录检查及目标两次指纹未见持续外部写入，测试前后、文档编辑前指纹一致；这些观察不构成排他锁。
+- 在既有 stopping 检查及失败/空队列终态判断之后，每次出队前增加 inbox.closed 与原共享 Budget.remaining_seconds 检查。不重置deadline，未出队消息按FIFO留在内存、不自动重放；异常沿用固定 JOB_FAILED。stopping仍走既有退出语义，不凭空提交新结果；人工回答通道不因接收截止而提前关闭。
+- 新增8实例覆盖预算/关闭/停止在首项前及一次回调后出现，以及空尾队列的completed/failed结果。修复前 **4 failed / 14 passed in 0.11s**，四项均复现预算或关闭后仍投递余项；停止检查原已存在。修复后 **18 passed in 0.09s / 0 skipped**；既有inbox/pump **27 passed / 106 deselected in 0.15s / 0 skipped**。均为纯内存Store/session/Budget替身，不是真实线程、持久化、HTTP或执行验收。
+- 三文件限定Ruff `E4,E7,E9,F,I`、diff-check通过。53 Python源码scan_code仍 **9 MEDIUM（R7×3/R8×6）**；strict代码阈值仍未通过，未跑完整hygiene/strict CLI或全套。不修改规则或新增豁免；扫描命令exit 0只代表扫描完成。
+- 独立只读审查未发现新增阻断问题；应用锁→邮箱锁顺序与既有路径一致，callback不持两锁。仍不保证检查至调用原子性、单次阻塞可抢占、锁/持久化硬超时；空队列不补预算检查，末项回调耗尽预算不会由本层新增后置校验。真实Budget时钟/真实并发和人工审批集成未覆盖。
+- 证据 `.workbuddy/outputs/evidence-tail-20261124-1608-{red,green}.json`，脚本 `check-tail-20261124-1608.py`；拒绝覆盖既有证据，包装脚本传播子命令失败或指纹变化，但不把源码扫描结果当strict通过。首次误发无变化编辑被拒绝、无文件变化，不计测试失败。
+- 本轮不重复上轮UI矩阵；无浏览器、HTTP、Docker/live、模型额度使用、凭据/敏感转录、安装/拉镜像、提交/推送/合并/部署/删除操作。下一步单独定义并验证固定白名单余项计数，区分未出队与已出队投递状态未知；可信来源绑定、完整视觉/无障碍和真实执行门禁继续保留。
+
+### 2026-11-24 15:08 消息接收截止子切片
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；43项既有tracked修改及原4项untracked全部保留，新增 `tests/test_web_receipt_cutoff.py`。续接目标源码与red指纹一致；green前后源码/文档稳定，文档编辑前再次一致。未观察明确持续外部写入，不构成排他锁。
+- `mas/web.py` 增加进程内 `receiving_messages`；主协作返回后持应用锁关闭，except/finally也持锁关闭，`message()` 同锁拒收。线性化点是持锁赋值，返回到取得锁间先成功入队仍属截止前。Store仍ACTIVE且可读取时返回 `MESSAGE_RECEIPT_CLOSED`；既有终态校验优先。未新增/开放HTTP入口，未改变人工answer条件或提前关闭inbox。
+- 截止前有限余项沿用FIFO/锁外callback；返回失败或异常保留未出队项，不自动重放。仅完成09:11设计的接收截止子切片，尾循环逐项原deadline兜底、停止检查增强、白名单余项计数留下一轮；没有硬超时、全消息送达或exactly-once保证。
+- red **10 failed in 0.14s**：其中非零FIFO及Store提交失败用例复现旧行为仍接收；其余部分因新字段缺失而失败，不全算行为复现。green **10 passed in 0.08s / 0 skipped**；既有inbox/pump **27 passed / 106 deselected in 0.15s / 0 skipped**。内存Store、session和固定Budget，不构造应用/真实Store、不启动服务/模型/工具；确定性交错非真实线程调度。
+- `mas/web.py`、新测试及复现脚本 Ruff `E4,E7,E9,F,I` exit 0；diff-check exit 0。53 Python源码scan_code仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过，未执行完整hygiene/strict CLI，未放宽规则。扫描命令exit 0只代表扫描完成。
+- 独立静态审查未见明确新增缺陷；人工通道用例只检查inbox生命周期，不是实际答复验收；同锁用例只验证关闭赋值持锁，非并发接收证明。未覆盖真实持久化/提交生效后报错、重启恢复、尾投递人工/审批集成；既有初始化在try之前、HTTP固定错误默认为400等边界未改。
+- 证据 `.workbuddy/outputs/evidence-cutoff-20261124-1508-{red,green}.json`；复现脚本 `check-cutoff-20261124-1508.py`，既有路径拒绝覆盖。包装脚本本身不传播子命令失败，须核对JSON每项exit_code；本轮green五项均0，不能把red包装exit 0误读为通过。重跑应先复制脚本并改用新证据文件名。
+- 同步README/HANDBOOK/architecture/plan/decisions；旧记录保留为当时状态。不重复上轮449/34矩阵，不计为本轮通过；未做全套、浏览器、HTTP、Docker/live或付费实验，未读取凭据/敏感转录，未安装/拉镜像/提交/推送/合并/部署/删除。
+- 下一步在安全编辑条件下补尾循环预算耗尽/停止与余项保留回归，再实现外层兜底和固定白名单计数；真实执行、可信来源绑定及完整视觉/无障碍仍按门禁推进。
+
+### 2026-11-24 14:08 导出器与只读 UI 联合复验
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；43项tracked修改、4项untracked均保留。未修改产品或正式测试；新增独立验收脚本并同步五份主文档。7个输入文件和5文档验收首尾、续接编辑前哈希均一致，未观察目标变化；不是排他锁或期间绝无短暂改动的证明。
+- 白名单快照运行 `python -B -m pytest -q -p no:cacheprovider tests/test_ui_report.py`：**449 passed in 1.61s / 0 skipped**。显式已有Node路径并禁用pytest插件自动加载；三Python文件限定Ruff `E4,E7,E9,F,I`、旧UI `node --check ui/app.js` exit 0。独立脚本同规则Ruff及工作树diff-check也通过。
+- 真实Chromium视口1440×1000、390×844，使用合成报告：**34项高层检查通过**，即29项浏览器检查、1项私有canary未投影、3项重复CLI选项拒绝且报告哈希不变、1项GET日志检查。三条CLI exit 1为预期拒绝，其余四条命令exit 0；这些数量不等于底层assert数量。
+- 浏览器覆盖摘要未知值/显式零、搜索/状态筛选/空状态、Enter详情与返回焦点、四项只读门禁、导入gate passed/损坏JSON/缺失报告整体拒绝及恢复。整页横向溢出仅在门禁视图检查。临时静态服务的docs/script/API三路径404验证不是工作台API验收。
+- 脚本记录专用浏览器与临时静态服务关闭；源文件/文档首尾一致。续接时后台任务句柄不可查询，直接核验已完成的acceptance.json、命令退出码、检查计数和当前文件哈希，未重跑或覆盖证据。GET日志仅记录该服务GET请求，不证明全局网络隔离。
+- 独立静态审查指出脚本初始化在try之前，清理异常也可能阻断证据落盘；本次成功落盘不证明所有失败分支可恢复。复跑须使用新目录及唯一session，现目录拒绝覆盖。证据 `.workbuddy/outputs/ui-browser-20261124-1408/{acceptance.json,check.py}`，快照保留于其snapshot目录。
+- 未做全套、完整strict/源码扫描、功能工作台HTTP、Docker/live或付费实验；上轮9 MEDIUM（R7×3/R8×6）是历史未解决状态，不作为本轮扫描。没有凭据/敏感转录读取、安装、拉镜像、提交、推送、合并、部署或删除用户文件。
+- 本轮闭合上轮解析修复后的浏览器链路，不再重复扩张相同矩阵。下一步在安全编辑条件下补消息接收截止的确定性交错/失败回归，或独立可信来源绑定/视觉审阅；完整无障碍、真实执行和额度门禁均未解锁。
+
+### 2026-11-24 13:08 导出器重复参数拒绝
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + 43项既有tracked修改、4项untracked，保留未提交。本轮仅修改导出器、其测试和五份主文档；既有注释英文化不是本轮变更。续接时五个目标文件与red证据一致，green前后指纹稳定；未观察目标文件外部变化，不是排他锁。既有服务未调用或重启。
+- `SingleValueAction` + `default=argparse.SUPPRESS` 拒绝重复 `--report/--out/--commit`，包括同值重复；仍为必填、禁止参数缩写，错误不回显参数。解析失败发生于输入/输出文件检查前，白名单投影、原子输出及固定门禁不变。
+- 新增12项合成实例：三选项 × 同/异值 × 重复项等号/空格写法；合法异值commit避免被格式校验掩盖。修复前 **12 failed / 437 deselected，0.31s**，均在错误进入输出exists检查时被拦截。最初探针替换共享Path方法导致pytest内部错误（exit 3），已用monkeypatch.context限制补丁生命周期；初次证据保留，不计作有效red。
+- 修复后 **449 passed in 1.69s / 0 skipped**，两个Python文件Ruff `E4,E7,E9,F,I`、旧UI Node语法和diff-check均exit 0。五文件前后SHA-256一致。此为本地合成报告与Node契约，不是浏览器或真实后端验收；未跑全套。
+- 52个Python源码scan_code仍 **9 MEDIUM（R7×3/R8×6）**，普通/strict代码阈值阻断0/9，扫描前后哈希一致。未执行完整hygiene/strict CLI，不能称strict通过，未放宽规则或新增豁免。
+- 独立只读审查未发现本次解析/异常边界缺陷；新增测试不穷举首次等号写法、参数排列，也未拦截所有底层I/O。当前无调用入口绕过解析的声明；不将测试计数当完备证明。
+- 证据位于 `.workbuddy/outputs/evidence-export-arguments-20261124-1308-{red,red-verified,green,security}.json`；复现脚本 `check-export-arguments-20261124-1308.py`。保留失败证据，已有证据路径拒绝覆盖。
+- 下一步：在独立安全条件下补旧UI完整视觉/无障碍及可信来源绑定；消息接收截止设计仍未实现，后续先补确定性交错/失败回归。Docker/live/同预算对照/记忆消融按门禁推进，不继承历史许可。本轮没有浏览器、HTTP、Docker/live、凭据或敏感转录操作，没有安装、拉镜像、提交、推送、合并、部署或删除用户文件。
+
+### 2026-11-24 09:11 消息接收与终态契约收尾
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + 43 项既存 tracked 修改、3 项 untracked。86 个源码/文档两次采样一致，验收 89 项指纹稳定；未观察持续写入，非排他锁。生产、正式测试、UI 与接口均未改；新增独立离线契约测试及复现脚本。
+- 当前接收契约：校验通过且记录为 ACTIVE、内存 job 存在、队列有空位时，在应用锁内深拷贝入队；成功仅表示接收，既不保证投递，也不保证任务通过。64 是瞬时容量，满队列拒绝不改变原 FIFO；相同 payload 可重复入队，不提供幂等或 exactly-once。queued 用例人为保留内存 job，只验证条件分支，普通排队任务尚未创建 job 时不可据此推定可接收。
+- 正常完成的判空及终态写入与接收共锁；持续新消息可延迟判空，当前没有 run_group 返回即关闭接收的独立截止点。失败/异常/成功终态后拒绝新接收；关闭依赖 store 成功提交 interrupted 才拒收。本轮未验证持久化失败、真实线程交错或重启。
+- 已接收余项在失败/停止时可留在进程内队列，当前 worker 不自动重试已出队项或排空余项；没有逐消息回执、持久化恢复和自动重放保证。已出队回调不能取消。任务 completed 与 passed 分开，采用最后返回结果的安全白名单投影；不能将任务终态解释成每条消息成功。
+- 本轮实际 **12 passed in 0.06s / 0 skipped**；限定 Ruff `E4,E7,E9,F`、diff-check 通过。52 Python 源码 scan_code 仍 **9 MEDIUM（R7×3/R8×6）**，strict 代码阈值未通过；未运行完整 hygiene CLI、全套、浏览器、Docker/live 或 HTTP。纯内存 session/store 为替身，不是真实执行验收。
+- 独立静态复核确认主体契约，指出 queued/真实 store 提交及重启边界；已写入上述限制。复核对 latest 断言覆盖不足的疑问经主代理核对：用例精确比较新结果的 calls=1/tokens=2/elapsed_s=0.25，初始值为 0/0/0.125，故覆盖结果替换；未覆盖嵌套对象别名隔离。
+- 证据位于 `.workbuddy/outputs/evidence-receipt-20261124-0911.json`，复现脚本 `check-receipt-20261124-0911.py`，测试 `test_receipt_contract_20261124_0911.py` 依赖上轮 `test_drain_audit_20261124_0811.py` 的纯内存 fixture。历史其他用例不计本轮数量。
+- 下一实现切片：新增进程内接收截止标志，在 run_group 返回后持应用锁关闭接收；只处理截止前的有限余项，并在逐项出队前检查原共享 deadline/停止。失败、异常、截止预算耗尽时保留未出队项，不自动重放；仅聚合固定白名单计数说明余项，禁止暴露消息文本，避免将 completed 解释成全部投递成功。**该设计尚未实现**，需要先补确定性交错/失败回归，不新增 HTTP 或自动恢复执行，不以固定64次截断替代语义。
+
+
+### 2026-11-24 08:11 完成后排空边界与只读 UI 复验
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + 43 项既存 tracked 修改、3 项 untracked；采样期间及文档编辑前 86 项源码/文档稳定，非排他锁。生产代码和正式测试未改；本轮新增离线审查脚本和证据位于 `.workbuddy/outputs/`。
+- 纯内存排空特征测试 **8 passed / 0 skipped**：有限补入可累计处理 65 条，64 仅为瞬时队列容量；正常完成判空与接收共用应用锁，终态后拒绝新消息；失败/异常可留下已接收未投递消息。停止插入出队与回调之间时，已出队调用仍发生；该测试为确定性交错替身，不是真实线程竞争。
+- 默认 `CollaborationSession.post_message` 在消息前后检查原共享 deadline，completed 后超时返回 failed/BUDGET_EXCEEDED；角色 dispatch 另受累计上限控制。不能用忽略预算的替身推断默认实现无限循环。Web 公共入口只接受四角色，human-only 在入队前拒绝；无新 result 保留旧 elapsed_s 仅在合成替身中验证，不宣称为当前公共入口缺陷。
+- 旧只读 UI 投影/Node 联合回归首轮 **23 failed / 411 passed / 3 skipped**，原因是检查脚本最小 PATH 未包含已安装 Node。补入 managed Node v22.22.2 目录后，同一源码 **437 passed / 0 skipped，0.82s**，前后 SHA-256 一致。首轮失败证据保留；这是执行环境修正，不是产品 red/green。未新增浏览器验收。
+- 既有 inbox/pump 定向回归 **27 passed / 106 deselected / 0 skipped**；6 文件限定 Ruff `E4,E7,E9,F` 及 diff-check 通过。52 Python 源码扫描仍 **9 MEDIUM（R7×3/R8×6）**，不构成 strict 通过，未运行完整 hygiene CLI。未跑全套、工作台 HTTP、Docker 或 live，未安装/提交/推送/部署。
+- 证据：`evidence-drain-20261124-0811.json`、`evidence-ui-recheck-20261124-0811.json`；测试为 `test_drain_audit_20261124_0811.py`。检查脚本 `check-drain-20261124-0811.py` 随后补入 Node 路径及必填 `--output` 新文件路径，保留既有证据；历史哈希对应当时版本。
+- 决策：本轮完成审查，不给尾循环直接添加 64 次截断。下一增量先定义接收截止、已接收余项处置与终态结果语义，再设计外层预算兜底及纯内存回归。旧 UI 完整视觉/无障碍、可信来源绑定及真实执行门禁仍待补；不继承历史模型额度或 Docker 批准。
+
+### 2026-11-24 06:08 消息 pump 有限批次
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + 既存 dirty/untracked，未提交；续接时 86 项源码/文档与 red 证据一致，验收前后及文档编辑前指纹稳定。未发现持续外部写入，非排他锁。
+- `mas/web.py` 新增 `_pump_messages(self, job, session, budget)` 并接入 `_work.pump`：每批最多 16 条，逐次出队前检查停机、邮箱关闭、共享时间预算；FIFO，未处理消息留队，无 session 时不出队，发送异常透传。锁不跨 post_message；未新增或调用 HTTP 入口。
+- `tests/test_web.py` 新增 16 项纯内存实例，覆盖 0/1/16/17/64 队列、持续补充、三类停止的前置/处理中触发、异常保留后续消息、人工回复/关闭及无 session。初次 red 为 **15 failed / 11 passed / 106 deselected，0.22s**，失败均为新 helper 尚不存在，不能当作旧循环行为的直接复现；后加无 session 用例。green 为 **27 passed / 106 deselected，0.08s / 0 skipped**，没有构造应用、创建任务或调用模型/后端。
+- 两修改文件限定 Ruff `E4,E7,E9,F` 与 diff-check 通过。52 Python 源码 scan_code 仍 **9 MEDIUM（R7×3/R8×6）**，普通/strict 代码阈值阻断 0/9；扫描进程退出 0 仅表示扫描完成，不是 strict 通过。未运行完整 CLI/hygiene；历史 bus lint 不在限定范围，规则/豁免未改。
+- 独立只读审查未发现新增锁序、FIFO、异常或接入问题；默认会话 busy 路径仅收消息，不递归驱动 pump。测试不证明真实线程竞争或完整会话集成。答案在本批结束后观察、检查至调用竞态、单次阻塞不可抢占仍保留；完成后的独立排空循环未改。
+- 证据 `.workbuddy/outputs/evidence-batch-20261124-0608-{red,green}.json` 与 `check-batch-20261124-0608.py`，包含各命令退出码、输出和 SHA-256；脚本顶层退出码不能替代各检查结果。未跑全套/浏览器/Docker/live，不继承历史批准。
+- 下一小增量：审查完成后排空循环的预算、接收截止与结果语义，再选择纯内存回归；阻塞硬超时另行设计。UI 视觉/可信来源、完整协作执行链、同预算对照和记忆消融仍待门禁。
+
+### 2026-11-24 05:08 HumanInbox 回调前终态检查
+
+- 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + 既存 dirty/untracked，未提交。目标及近期 triage 文件两次指纹一致，验收前后源码/文档哈希稳定；不是排他锁，不覆盖外部改动。
+- `mas/web.py` 的 HumanInbox.ask 每轮 pump 前增加锁内 closed/deadline/answer 检查，覆盖初次进入和 Condition 唤醒；pump 仍在锁外，返回后仍检查状态，finally 清理保持。未新增、开放或调用 HTTP 入口，UI/导出器不变。
+- `tests/test_web.py` 新增 9 个确定性状态组合（调用前/回调内/唤醒时 × 超时/关闭/答案）、异常清理和预关闭，共 11 项纯内存测试。修复前 **6 failed / 5 passed / 106 deselected，0.12s**；修复后 **11 passed / 106 deselected，0.07s / 0 skipped**。没有构造 WebApplication、创建任务或调用模型/后端；合成单测不作为真实执行验收。
+- 修改两文件 Ruff `E4,E7,E9,F`、diff-check 通过。52 个 Python 源文件 scan_code 为 **9 MEDIUM（R7×3/R8×6）**，普通/strict 代码阈值阻断 0/9；新增的第六个 R8 在外部 triage 测试。本轮未改规则/豁免/triage，未运行完整 CLI/hygiene，不能称 strict 通过。历史 bus lint 不在本轮限定范围。
+- 独立只读审查未发现本小改动的新逻辑/清理/锁死问题。保留限制：释放锁到 pump 之间仍可能发生状态变化；阻塞 pump 不可抢占；changed(False) 异常可覆盖结果是既有行为。测试模拟时间和唤醒，不证明真实线程调度或硬超时。
+- 证据 `.workbuddy/outputs/evidence-inbox-20261124-0508-{red,green}.json`，复现脚本 `check-inbox-20261124-0508.py`，包含命令、结果及输入 SHA-256。未跑全套/浏览器/Docker/live，不继承历史审批。
+- 下一小增量：消息 pump 有限批次、逐项停止检查及持续入队回归；硬超时另行设计。UI 视觉/可信来源、完整协作执行链、同预算对照和记忆消融仍待门禁。
+
+### 2026-11-24 03:08 HumanInbox 与消息循环边界审查
+
+- 当前基点为 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e`（02:29 文档提交）加 35 个既存修改；两次 61 文件源码/文档指纹一致，不构成排他锁。本轮生产及仓库测试不变，仅新增独立审查脚本并同步五主文档。
+- 纯内存 HumanInbox 特征测试 **5 passed / 0 skipped，0.111s**：已过期/已有答案仍先 pump；阻塞 pump 不被 deadline 或 close 打断；pump 异常仍清理 pending。通过表示复现现状，不表示修复验收。无 WebApplication、job、HTTP 或模型调用。
+- `pump()` 无单批条数上限；64 是瞬时队列容量，持续补充不保证单批 64 次退出。但默认 session 的 human_message/post_message 前后检查共享 deadline，正常有限返回下仍受总预算约束，不能断言必然无限循环。bus.append 的锁与 fsync、回调及后端没有被同步 deadline 强制中断；人工等待可能迟至共享预算边界才得到处理。完成后的排空循环同样依赖 post_message 的预算与返回语义，max_dispatches 不限制仅发给 human 的消息数量。
+- 扩展 Ruff 对脚本/web/platform/bus 报 **9 项，均在 bus.py**（UP035×1、UP017×1、FURB162×1、TRY004×6）；不自动改变现有异常契约。历史 strict 8 MEDIUM 本轮未复测，不作当前数字。
+- 复现脚本：`.workbuddy/outputs/test_inbox_audit_20261124_0308.py`。下一增量：在 pump 前检查过期/关闭/已有答案，限制每批消息数量并逐项检查停止；需补持续入队、及时回复、关闭回归。不能声称批量上限解决阻塞 I/O，硬超时需另行隔离设计。真实 Docker/live/对照/消融门禁不变。
+
 ### 2026-11-24 01:08 Web 历史上下文压缩上界
 
 - 基点 `36338789f548dad8e514b3132ae8596dec7a2343` + dirty/untracked，未提交。目标文件编辑前指纹稳定；两个 Node 进程归属编辑器，另有既存 Python 服务，未调用或重启；进程/指纹检查不提供排他锁。

@@ -24,7 +24,7 @@ from mas.roles import AgentProfile, default_profiles, system_prompt
 
 @pytest.fixture
 def tmp_path():
-    # 覆盖项目 fixture：测试产物仅留在临时目录，不写其他项目文件。
+    # Override the project fixture: keep test artifacts only in the temporary directory, without writing other project files.
     with TemporaryDirectory(prefix="mvp-memory-") as directory:
         yield Path(directory).resolve()
 
@@ -116,7 +116,7 @@ def test_concurrent_records_serialize_complete_read_modify_write(tmp_path, monke
 
     def observed_flock(descriptor, operation):
         if current_thread().name == "memory-second" and operation == fcntl.LOCK_EX:
-            # 用内核非阻塞探测确认发生真实竞争，不靠 sleep 猜测线程调度。
+            # Use a nonblocking kernel probe to confirm actual contention rather than guessing thread scheduling with sleep.
             try:
                 flock(descriptor, operation | fcntl.LOCK_NB)
             except BlockingIOError:
@@ -129,7 +129,7 @@ def test_concurrent_records_serialize_complete_read_modify_write(tmp_path, monke
     def record(store, task_id):
         try:
             _record(store, task_id=task_id)
-        except Exception as error:  # noqa: BLE001 — 将工作线程异常交回主线程断言。
+        except Exception as error:  # noqa: BLE001 — Pass worker-thread exceptions back to the main thread for assertions.
             errors.append(error)
 
     monkeypatch.setattr(MemoryStore, "_save", paused_save)

@@ -226,7 +226,7 @@ def run_agent(
         gate_time()
         try:
             checks = verifier()
-        except Exception as error:  # noqa: BLE001 - 验证器边界必须返回脱敏失败。
+        except Exception as error:  # noqa: BLE001 - The verifier boundary must return sanitized failures.
             raise _VerifierError(type(error).__name__) from None
         gate_time()
         if (
@@ -405,7 +405,7 @@ def run_agent(
                                 else tools.call(call.name, call.arguments)
                             )
                         data = _tool_data(result)
-                    except Exception as error:  # noqa: BLE001 - 工具失败仍需完整协议回复。
+                    except Exception as error:  # noqa: BLE001 - Tool failures still require complete protocol replies.
                         batch_error = error
                         data = _tool_data(ToolResult(
                             False, "", "TOOL_EXCEPTION: " + type(error).__name__, (), 0,
@@ -458,15 +458,15 @@ def run_agent(
     except _VerifierError as error:
         failure_class = "verifier_error"
         error_type = error.args[0]
-    except Exception as error:  # noqa: BLE001 - 运行边界保留证据并标记崩溃。
+    except Exception as error:  # noqa: BLE001 - Preserve evidence and mark crashes at the run boundary.
         failure_class = "agent_exception"
         crashed = True
         error_type = type(error).__name__
     in_flight = False
-    # 最终进度回调失败也归入内部异常，并保留已有账本。
+    # Treat final progress callback failures as internal errors too, preserving the existing ledger.
     try:
         notify()
-    except Exception as error:  # noqa: BLE001 - 回调错误不能覆盖已有账本。
+    except Exception as error:  # noqa: BLE001 - Callback errors must not overwrite the existing ledger.
         passed = False
         failure_class = "agent_exception"
         crashed = True

@@ -1,4 +1,4 @@
-"""编排器安全边界及共享预算账本的离线回归测试。"""
+"""Offline regression tests for orchestrator security boundaries and the shared budget ledger."""
 import json
 import os
 from dataclasses import asdict

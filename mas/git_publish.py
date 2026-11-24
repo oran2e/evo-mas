@@ -1,28 +1,34 @@
-"""仅供受信任宿主使用的、逐次审批的 Git 导出发布器。
+"""Git export publisher for trusted hosts, requiring approval for each invocation.
 
-宿主必须保证 root 是私有 agent 工作区，export_root 及其父目录受信任，
-且 git_binary 是受信任的绝对路径；不能把这些配置交给模型。逐级拒绝符号
-链接，直接工作目录要求当前用户所有且不可由组或其他用户写入。本模块不
-是同 UID 恶意进程、恶意审批回调或文件内容泄密的防护边界；批准者仍须审查
-选定内容。SHA-256 绑定读取到的字节快照，不绑定批准后源文件的新内容。
+The host must ensure root is a private agent workspace, export_root and its parents are
+trusted, and git_binary is a trusted absolute path; these settings must not come from the
+model. Reject symlinks at every component; immediate working directories must be owned by
+the current user and not writable by the group or others. This module does not protect
+against malicious same-UID processes, malicious approval callbacks, or disclosure through
+file contents; the approver must still review the selected content. SHA-256 binds the byte
+snapshot read, not new source-file contents written after approval.
 
-export_root 可已存在，也可在受信任的已存在父目录下尚未创建。只有字面
-True 的批准才会创建目录或调用 Git。每次批准后在其中建立新的随机目录，
-repo 仅包含显式快照及新建的 Git 元数据，home/hooks/template 是隔离控制
-目录。失败时保留导出供宿主审阅；返回值和异常信息不暴露本地路径或 stderr。
+export_root may already exist or be absent under an existing trusted parent. Only literal
+True approval allows directory creation or Git invocation. After each approval, create a
+fresh random directory within it. repo contains only explicit snapshots and new Git metadata;
+home/hooks/template are isolated control directories. Preserve failed exports for host review;
+return values and exceptions expose neither local paths nor stderr.
 
-默认不配置鉴权，真实 GitHub 无凭据 push 预期失败。宿主可显式传入
-credential_helper（可信 gh 可执行普通文件的绝对路径，不接受符号链接）及
-可选 gh_config_dir（当前用户所有、不可由其他用户写入的现存绝对目录）。
-两者及父目录必须由宿主管理，不能位于模型工作区或导出树内；不从 PATH、
-环境或模型参数发现配置。宿主 CLI 应通过 --gh-binary / --gh-config-dir 显式
-启用；本模块只校验元数据，不读取 token 或 gh 配置内容，仅由 Git 调用 gh
-读取配置。不继承父 HOME、token、代理或完整环境；未提供配置目录时 gh 仅
-能使用隔离 HOME。凭据仅用于固定 github.com HTTPS，禁止 HTTP 重定向。
-不主动禁用提交签名；隔离配置不继承宿主 Git 策略，签名失败不降级重试。
-push_completed 仅表示 Git push 进程返回 0，不代表已独立核实 GitHub 状态。
-调用返回 ok/code，Git 非零退出额外返回 stage/returncode；不自动清理、
-重试、强推或修改源仓库。
+Authentication is unconfigured by default; real GitHub pushes without credentials are expected
+to fail. The host may explicitly supply credential_helper (an absolute path to a trusted,
+executable regular gh file, with no symlinks) and optionally gh_config_dir (an existing absolute
+directory owned by the current user and not writable by other users). Both and their parents
+must be host-managed and outside the model workspace and export tree; configuration is not
+discovered through PATH, the environment, or model parameters. The host CLI should explicitly
+enable this through --gh-binary / --gh-config-dir. This module validates metadata only; it reads
+neither tokens nor gh configuration contents. Only Git invokes gh to read configuration.
+The parent HOME, tokens, proxies, and full environment are not inherited; without a configuration
+directory, gh can use only the isolated HOME. Credentials are used only for the fixed github.com
+HTTPS endpoint; HTTP redirects are forbidden. Commit signing is not explicitly disabled;
+isolated configuration does not inherit host Git policy, and signing failures are not retried
+with signing disabled. push_completed means only that Git push exited with code 0, not that
+GitHub state was independently verified. Calls return ok/code; nonzero Git exits additionally
+return stage/returncode. There is no automatic cleanup, retry, force-push, or source repository modification.
 """
 from __future__ import annotations
 
@@ -53,7 +59,7 @@ def _absolute(path: Path) -> None:
 
 
 def _directory(path: Path) -> int:
-    """逐级 no-follow 打开；不 resolve 后再打开，以免静默跟随链接。"""
+    """Open each component without following links; do not resolve before opening, which would silently follow links."""
     fd = os.open("/", _DIR_FLAGS)
     try:
         for part in path.parts[1:]:
@@ -73,7 +79,7 @@ def _trusted(fd: int) -> None:
 
 
 def _credentials(helper: str | None, config_dir: Path | None) -> None:
-    """只检查宿主配置的路径和元数据，不打开凭据文件或执行 gh。"""
+    """Check only host-configured paths and metadata; do not open credential files or execute gh."""
     if helper is None:
         if config_dir is not None:
             raise ValueError("gh 配置目录需要显式指定可信 gh")
@@ -153,7 +159,7 @@ def _snapshot(root: Path, paths: list[str]) -> tuple[tuple[str, bytes], ...]:
 
 
 class ApprovedGitPublisher:
-    """配置只来自宿主；approve 接收独立 request 字典，不获得执行参数引用。"""
+    """Configuration comes only from the host; approve receives an independent request dictionary, not references to execution parameters."""
 
     def __init__(
         self, export_root: Path, *, remote: str, branch: str,
@@ -217,14 +223,14 @@ class ApprovedGitPublisher:
             }
             try:
                 approved = approve(request)
-            except Exception:  # noqa: BLE001 宿主审批回调可抛任意异常，必须拒绝发布且不暴露原文。
+            except Exception:  # noqa: BLE001 Host approval callbacks may raise arbitrary exceptions; deny publication without exposing raw exception text.
                 return {"ok": False, "code": "approval_error"}
             if approved is not True:
                 return {"ok": False, "code": "denied"}
 
-            # 宿主配置在审批后再校验；不采纳审批字典中注入的凭据设置。
+            # Revalidate host configuration after approval; ignore credential settings injected into the approval dictionary.
             _credentials(helper, config_dir)
-            # 批准期间目录被替换时失败关闭；不复读或重新解释审批字典。
+            # Fail closed if a directory was replaced during approval; do not reread or reinterpret the approval dictionary.
             check_fd = _directory(export_root.parent)
             try:
                 _trusted(check_fd)
@@ -277,7 +283,7 @@ class ApprovedGitPublisher:
     def _publish(job: Path, git: str, remote: str, branch: str,
                  author_name: str, author_email: str, names: tuple[str, ...], message: str,
                  helper: str | None, config_dir: Path | None) -> dict:
-        # 不复制 os.environ；PATH 也是固定的系统路径，不继承可注入的 helper 搜索路径。
+        # Do not copy os.environ; PATH is also a fixed system path, not an inherited, injectable helper search path.
         env = {
             "PATH": "/usr/bin:/bin", "HOME": str(job / "home"),
             "XDG_CONFIG_HOME": str(job / "home"),
@@ -292,7 +298,7 @@ class ApprovedGitPublisher:
                   "-c", "protocol.allow=never", "-c", "protocol.https.allow=always",
                   "-c", "http.followRedirects=false", "-c", "http.sslVerify=true"]
         if helper is not None:
-            # 远端严格限定 github.com 且禁止重定向；先清空所有 helper 再设置唯一入口。
+            # Restrict the remote to github.com and forbid redirects; clear all helpers before setting the sole entry point.
             prefix.extend(["-c", f"credential.helper=!{shlex.quote(helper)} auth git-credential"])
         commands = [
             ("init", ["init", f"--template={job / 'template'}", f"--initial-branch={branch}", "."]),

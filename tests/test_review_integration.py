@@ -1,4 +1,4 @@
-"""审查集成回归：仅离线脚本，真实 spawn/IPC/硬 deadline，不读取环境配置。"""
+"""Review integration regressions: offline scripts only, real spawn/IPC/hard deadlines, and no environment configuration reads."""
 from __future__ import annotations
 
 import copy
@@ -89,7 +89,7 @@ def test_resigned_manifest_binds_actual_file_and_family(tmp_path, monkeypatch, t
         task["family"] = "different_family"
     write_task(source, task)
     if tamper == "family":
-        # 重新绑定正确 SHA，确保失败确实来自 family 而非摘要检查。
+        # Rebind the correct SHA so the failure demonstrably comes from the family check rather than digest validation.
         body["tasks"][0]["sha256"] = hashlib.sha256(source.read_bytes()).hexdigest()
     save_manifest(manifest_path, body)
     splits.validate_manifest(body)
@@ -224,7 +224,7 @@ def test_single_route_preserves_feedback_stall_and_telemetry(tmp_path):
 
 
 def controlled_worker(task, workspace, connection, settings):
-    """可 spawn 的测试入口；保留真实 runner worker 与编排链，仅替换离线客户端。"""
+    """Spawn-compatible test entry point; keep the real runner worker and orchestration chain, replacing only the offline client."""
     from bench import runner as child_runner
     from mas import orchestrator
 

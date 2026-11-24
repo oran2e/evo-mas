@@ -1,13 +1,15 @@
-"""显式开启的真实 Docker 验收；默认不调用 Docker，也不读取 .env。
+"""Explicitly enabled real Docker acceptance tests; do not call Docker or read .env by default.
 
-仅读取 EVO_DOCKER_TEST / IMAGE / BINARY / ENDPOINT 四个专用环境变量。
-开启者须信任指定的本机 Docker CLI、daemon 和已在本地准备的 digest 镜像；
-镜像须为 Linux，提供 /bin/sh、id、cat、sleep、支持 -o 的 /sbin/ip，且不能声明 VOLUME。
-不启动 daemon、不拉取镜像、不执行来自环境变量的 shell 片段。
+Read only the four dedicated variables EVO_DOCKER_TEST / IMAGE / BINARY / ENDPOINT.
+The person enabling these tests must trust the specified local Docker CLI, daemon, and locally
+prepared image pinned by digest. The image must be Linux, provide /bin/sh, id, cat, sleep,
+and /sbin/ip with -o support, and declare no VOLUME. Do not start the daemon, pull images,
+or execute shell fragments from environment variables.
 
-网络检查仅观察容器网络命名空间内的接口和路由，不等价于逃逸安全，
-也不证明恶意镜像、宿主进程、内核或 daemon 安全。只读检查不声称
-/proc、/dev 等特殊挂载全部只读；输出上限仅指执行器返回的合并输出。
+Network checks observe only interfaces and routes in the container network namespace; they
+neither establish escape protection nor prove malicious images, host processes, kernels, or
+daemons safe. Read-only checks do not claim that all special mounts such as /proc and /dev
+are read-only; the output cap applies only to the combined output returned by the executor.
 """
 from __future__ import annotations
 
@@ -43,7 +45,7 @@ class DockerRuntime:
     name: str
 
     def cli(self, *args: str) -> bytes:
-        # 仅用于固定的元数据查询；不经 shell，不继承宿主 Docker 配置或环境。
+        # Used only for fixed metadata queries; no shell or inherited host Docker configuration or environment.
         try:
             result = subprocess.run(
                 [*self.base, *args], timeout=15, stdin=subprocess.DEVNULL,
@@ -55,13 +57,13 @@ class DockerRuntime:
         except (OSError, subprocess.TimeoutExpired):
             pytest.fail("显式开启后 Docker 查询不可用或超时", pytrace=False)
         if result.returncode != 0:
-            # 不输出 daemon 的原始诊断，避免夹带宿主配置等不必要的信息。
+            # Do not output raw daemon diagnostics, which may include unnecessary host configuration or other information.
             pytest.fail("显式开启后 Docker 查询失败；请检查本地 daemon、权限和镜像",
                         pytrace=False)
         return result.stdout
 
     def assert_removed(self) -> None:
-        # 查询必须成功；不能将 inspect 报错（可能是 daemon 离线）当成删除成功。
+        # Queries must succeed; an inspect error, possibly from an offline daemon, does not confirm removal.
         names = self.cli("container", "ls", "--all", "--filter",
                          f"name=^/{self.name}$", "--format", "{{.Names}}")
         assert names.strip() == b"", f"本次测试容器仍然存在：{self.name}"
@@ -71,7 +73,7 @@ class DockerRuntime:
             "docker-integration", self.name, ("/bin/sh", "-c", _SHELL_PREFIX + script),
             self.image, self.root, ("input.txt",), limits=limits or ResourceLimits(),
         )
-        # 宿主明确审批固定测试脚本及唯一输入；没有绕过审批或宿主执行回退。
+        # The host explicitly approves the fixed test script and sole input; neither approval bypass nor host execution fallback is used.
         ticket = self.approvals.approve(request)
         try:
             return self.executor.execute(request, ticket)
@@ -106,11 +108,11 @@ def docker_runtime(monkeypatch):
         pytest.fail("EVO_DOCKER_ENDPOINT 必须是无路径穿越的本机 unix:/// socket",
                     pytrace=False)
 
-    # 只固定本次容器名以独立查询删除结果；不 mock subprocess 或任何 Docker 行为。
+    # Fix only this container name to independently query removal; do not mock subprocess or any Docker behavior.
     identity = uuid4()
     monkeypatch.setattr("mas.execution.uuid4", lambda: identity)
     with tempfile.TemporaryDirectory(prefix="evo-docker-test-", dir="/tmp") as temporary:
-        private = Path(temporary).resolve(strict=True)  # macOS /var、/tmp 可能是软链。
+        private = Path(temporary).resolve(strict=True)  # On macOS, /var and /tmp may be symlinks.
         root = private / "source"
         root.mkdir()
         (root / "input.txt").write_bytes(b"approved input\n")
@@ -124,7 +126,7 @@ def docker_runtime(monkeypatch):
             [binary, "--config", str(config), "--host", endpoint], "mas-" + identity.hex,
         )
         assert runtime.cli("version", "--format", "{{.Server.Os}}").strip() == b"linux"
-        # inspect 不会拉取镜像；镜像缺失和不兼容必须失败，不能 skip。
+        # inspect does not pull images; missing or incompatible images must fail, not skip.
         assert runtime.cli("image", "inspect", "--format", "{{len .Config.Volumes}}",
                            image).strip() == b"0", "镜像不能声明 VOLUME"
         runtime.assert_removed()
@@ -161,12 +163,12 @@ cat /proc/self/mountinfo
     for mountpoint in ("/", "/work"):
         assert mountpoint in mounts
         assert "ro" in mounts[mountpoint][0], f"{mountpoint} 必须是真实只读挂载"
-    # /work 不能用额外子挂载绕过输入白名单。
+    # Additional mounts under /work must not bypass the input allowlist.
     assert not any(path.startswith("/work/") for path in mounts)
 
 
-# 精确名称与链路类型双重白名单；不因接口 DOWN 就允许 eth0/veth 等。
-# gretap/erspan 的内核 fallback 本来就是 link/ether，不能按 ether 整类放行。
+# Allowlist both exact names and link types; an interface being DOWN does not permit eth0/veth or similar devices.
+# Kernel fallback devices for gretap/erspan already use link/ether; do not allow the entire ether category.
 _FALLBACK_LINK_TYPES = {
     "tunl0": "ipip", "gre0": "gre", "gretap0": "ether", "erspan0": "ether",
     "ip_vti0": "ipip", "ip6_vti0": "tunnel6", "sit0": "sit",
@@ -188,7 +190,7 @@ printf 'END\n'
 
 
 def _assert_isolated_network(output: bytes) -> str:
-    """解析固定探针；不调用 Docker，不回显环境或未验证的原始输出。"""
+    """Parse the fixed probe; do not call Docker or echo the environment or unvalidated raw output."""
     try:
         text = output.decode("ascii")
     except UnicodeDecodeError:
@@ -240,7 +242,7 @@ def _assert_isolated_network(output: bytes) -> str:
         for row in routes.splitlines():
             fields = row.split()
             assert len(fields) >= 4, "无法解析路由"
-            # 查询 table all，覆盖 local/main 之外的路由表；不只排除 default。
+            # Query table all to cover routing tables beyond local/main; do not merely exclude default routes.
             assert fields[0] in {"local", "broadcast"}, "不允许非回环本地路由"
             assert fields.count("dev") == 1 and fields.index("dev") + 1 < len(fields), (
                 "路由必须有唯一输出接口"
@@ -266,7 +268,7 @@ def test_no_external_network_interfaces_or_routes(docker_runtime):
 
 
 def test_output_cap_and_container_removal(docker_runtime):
-    # 有限输出明显超过上限；不用无限循环或依赖镜像额外的 yes/head 工具。
+    # Finite output clearly exceeds the cap; avoid infinite loops or dependencies on extra yes/head tools in the image.
     result = docker_runtime.run(r"""
 i=0
 while [ "$i" -lt 8192 ]; do
@@ -286,6 +288,6 @@ exec sleep 60
 """, limits=ResourceLimits(timeout_seconds=10, output_bytes=1024))
     assert result.stop_reason == "timeout"
     assert result.returncode == -1
-    # 必须证实容器实际执行过脚本，不能将启动失败或客户端挂起误认成验收成功。
+    # Prove that the container actually ran the script; startup failure or a hung client must not count as successful acceptance.
     assert result.output == b"container-started\n"
-    # run() 的 finally 已通过成功的 daemon 查询确认该唯一容器不再存在（含停止态）。
+    # The finally block in run() has confirmed through a successful daemon query that this unique container no longer exists, even stopped.

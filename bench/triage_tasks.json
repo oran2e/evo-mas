@@ -1,0 +1,41 @@
+{
+  "scope": "development",
+  "official": false,
+  "split": "task-instance-disjoint",
+  "train_tasks": [
+    {
+      "id": "train-triage-01",
+      "records": [
+        {"id": "tr-31", "text": "  ＲＥＦＵＮＤ　for damaged mug  "},
+        {"id": "tr-12", "text": "LOGIN\tissue on tablet"},
+        {"id": "tr-55", "text": "退款后无法登录 training case"},
+        {"id": "tr-08", "text": "Delivery\u00a0question"},
+        {"id": "tr-24", "text": "Straße package status"}
+      ]
+    }
+  ],
+  "tasks": [
+    {
+      "id": "eval-triage-01",
+      "records": [
+        {"id": "ea-42", "text": "\tＲｅＦｕＮｄ\u00a0Please\n"},
+        {"id": "ea-07", "text": "ＬＯＧＩＮ　Blocked"},
+        {"id": "ea-91", "text": "退款 / 登录"},
+        {"id": "ea-13", "text": ""},
+        {"id": "ea-60", "text": "Straße\u2003CAFÉ\tparcel"},
+        {"id": "ea-22", "text": "preREFUNDpost"}
+      ]
+    },
+    {
+      "id": "eval-triage-02",
+      "records": [
+        {"id": "eb-81", "text": "  请退款\r\n谢谢  "},
+        {"id": "eb-03", "text": "请　登录\t账户"},
+        {"id": "eb-77", "text": "ＲＥＦＵＮＤ\u2009LoGiN\nHelp"},
+        {"id": "eb-14", "text": "\t \n\u3000"},
+        {"id": "eb-51", "text": "oﬃce\u00a0Kelvin\tparcel"},
+        {"id": "eb-20", "text": "refund\u200bcheck"}
+      ]
+    }
+  ]
+}

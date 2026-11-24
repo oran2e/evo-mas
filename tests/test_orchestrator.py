@@ -101,7 +101,7 @@ class TestRouting(unittest.TestCase):
             self.assertEqual(decision.topology, "fan_out", f"marker: {marker}")
 
     def test_sequential_and_does_not_trigger_fan_out(self):
-        """``并`` in sequential goals like ``计算...并将...`` must not trigger fan_out."""
+        """The Chinese conjunction bing (U+5E76, "and") in sequential goals like "calculate ... and ..." must not trigger fan_out."""
         decision = route("计算每种物资的结余并将结果写入 totals.md")
         self.assertEqual(decision.topology, "single")
 

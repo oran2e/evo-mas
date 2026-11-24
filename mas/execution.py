@@ -1,8 +1,9 @@
-"""仅供宿主调用的 Docker 执行器；不注册 Agent 工具，不提供宿主回退。
+"""Host-only Docker executor; registers no Agent tools and provides no host execution fallback.
 
-信任边界是宿主进程、Docker CLI/daemon 和获批镜像。仅支持本机 Unix socket，
-不继承宿主环境或 Docker 配置。镜像必须由宿主事先准备，禁止运行时拉取。
-此模块不防御恶意宿主进程或 daemon，也不提供容器逃逸防护保证。
+The trust boundary includes the host process, Docker CLI/daemon, and approved image. Only
+local Unix sockets are supported; host environment and Docker configuration are not inherited.
+The host must prepare images in advance; runtime pulls are forbidden. This module does not
+defend against malicious host processes or daemons, nor guarantee protection against container escape.
 """
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from mas.approval import Approval, ExecutionRequest, HostApprovals
 
 
 class ExecutionError(RuntimeError):
-    """后端不可用、协议失败或容器清理无法确认。"""
+    """The backend is unavailable, the protocol failed, or container cleanup cannot be confirmed."""
 
 
 @dataclass(frozen=True)
@@ -92,7 +93,7 @@ class DockerExecutor:
                     return ExecutionResult(code, bytes(output), reason)
             return ExecutionResult(-1, bytes(output), reason)
         finally:
-            # 先回收本地附着客户端；外层 finally 再显式 rm --force 容器。
+            # Reap the local attached client first; the outer finally then explicitly removes the container with rm --force.
             try:
                 if process.poll() is None:
                     process.kill()
@@ -117,7 +118,7 @@ class DockerExecutor:
                 target.chmod(0o444)
             workdir = staged / request.cwd
             workdir.mkdir(parents=True, exist_ok=True)
-            # 临时目录不含源权限或链接；确保非 root 容器可遍历这些新目录。
+            # The temporary directory contains no source permissions or links; ensure non-root containers can traverse these new directories.
             for directory, _, _ in os.walk(staged):
                 Path(directory).chmod(0o755)
             base = [self._binary, "--config", str(config), "--host", self._endpoint]
@@ -126,7 +127,7 @@ class DockerExecutor:
                 "cwd": str(private),
                 "env": {"PATH": "/usr/bin:/bin", "HOME": str(config), "LANG": "C"},
             }
-            # 镜像声明的 VOLUME 会绕过只读根生成可写匿名卷，必须在 create 前拒绝。
+            # Image-declared VOLUMEs bypass the read-only root by creating writable anonymous volumes; reject them before create.
             inspection = self._attached(
                 base + ["image", "inspect", "--format", "{{len .Config.Volumes}}", request.image],
                 options, timeout_seconds=10, output_bytes=32,
@@ -155,8 +156,8 @@ class DockerExecutor:
                                       timeout_seconds=limits.timeout_seconds,
                                       output_bytes=limits.output_bytes)
             finally:
-                # create 的超时也可能已创建容器；所有尝试均要求 daemon 确认删除。
-                # 删除失败不能被当成一次正常超时或正常退出。
+                # A create timeout may still leave a container; every attempt requires daemon-confirmed removal.
+                # Removal failure must not be treated as a normal timeout or exit.
                 try:
                     self._control(base + ["rm", "--force", "--volumes", name], options)
                 except ExecutionError as error:

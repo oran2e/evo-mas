@@ -1,7 +1,8 @@
-"""仅供受信任宿主调用；不得把审批实例或此模块注册为模型工具。
+"""For trusted host callers only; never register approval instances or this module as model tools.
 
-审批是进程内对象能力，不是 JSON 中的 approved 字段，也不是同进程恶意
-Python 代码的安全边界。宿主负责审查 argv、镜像和输入清单后显式调用 approve。
+Approval is an in-process object capability, not an approved field in JSON or a security
+boundary against malicious Python code in the same process. The host must review argv,
+the image, and the input manifest before explicitly calling approve.
 """
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from pathlib import Path
 
 
 class ApprovalDenied(ValueError):
-    """审批或输入不符合执行约束。"""
+    """The approval or input does not meet execution constraints."""
 
 
 def _positive(value: int, maximum: int) -> None:
@@ -110,9 +111,9 @@ def _open_directory(parts: tuple[str, ...], parent: int) -> int:
 
 
 def snapshot_inputs(request: ExecutionRequest) -> tuple[tuple[str, bytes], ...]:
-    """只读取清单文件；逐级 no-follow 打开，不递归扫描目录。
+    """Read only manifest-listed files, opening each path component without following links; do not scan directories recursively.
 
-    内容字节本身构成有界快照；文件模式不复制。未声明文件不会进入容器。
+    The content bytes themselves form a bounded snapshot; file modes are not copied. Undeclared files never enter the container.
     """
     total = 0
     snapshot = []
@@ -154,13 +155,13 @@ def snapshot_inputs(request: ExecutionRequest) -> tuple[tuple[str, bytes], ...]:
 
 
 class Approval:
-    """无可序列化批准字段；仅签发实例的对象身份有效。"""
+    """No serializable approval field; only the object identity of the issued instance is valid."""
 
     __slots__ = ()
 
 
 class HostApprovals:
-    """仅宿主持有；重启即失效，消费操作在锁内执行，一次尝试即作废。"""
+    """Held only by the host; invalid after restart, consumed under a lock, and invalidated after one attempt."""
 
     def __init__(self) -> None:
         self._pending: dict[Approval, tuple[ExecutionRequest, tuple, float]] = {}

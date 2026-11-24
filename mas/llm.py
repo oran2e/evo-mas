@@ -13,16 +13,16 @@ from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
 
-# 仅协调当前进程中的调用；跨 worker 进程需要独立的共享限流器。
+# Coordinate calls only within this process; separate worker processes need a shared rate limiter.
 CALL_SEMAPHORE = threading.BoundedSemaphore(4)
 
 
 class BudgetExceeded(RuntimeError):
-    """调用、token 或时限预算已耗尽。"""
+    """The call, token, or time budget has been exhausted."""
 
 
 class LLMError(RuntimeError):
-    """已脱敏的模型客户端错误。"""
+    """Sanitized model client error."""
 
 
 @dataclass(frozen=True)
@@ -69,7 +69,7 @@ class Config:
         env_file: str | Path | None = ".env",
         environ: Mapping[str, str] | None = None,
     ) -> Config:
-        # 显式运行时读取，不修改进程环境，也不在 import 时发现或加载 .env。
+        # Read explicitly at runtime; do not modify the process environment or discover or load .env at import time.
         values: dict[str, Any] = {}
         if env_file is not None and Path(env_file).is_file():
             from dotenv import dotenv_values
@@ -184,7 +184,7 @@ class Budget:
         prompt_tokens: int | None = None,
         completion_tokens: int | None = None,
     ) -> None:
-        # 无 usage 的失败尝试按完整预留量收费，不能把未知输出静默计为零。
+        # Charge failed attempts without usage for the full reservation; never silently count unknown output as zero.
         prompt = reservation.prompt_tokens if prompt_tokens is None else prompt_tokens
         completion = (
             reservation.completion_tokens if completion_tokens is None else completion_tokens
@@ -227,7 +227,7 @@ class Reply:
 def estimate_prompt_tokens(
     messages: Sequence[Mapping[str, Any]], tools: Sequence[Mapping[str, Any]],
 ) -> int:
-    # 保守估算：UTF-8 每字节最多按一个 token，加消息/工具协议开销；非精确 tokenizer。
+    # Conservative estimate: at most one token per UTF-8 byte, plus message/tool protocol overhead; not an exact tokenizer.
     serialized = json.dumps(
         {"messages": list(messages), "tools": list(tools)},
         ensure_ascii=False, allow_nan=False, sort_keys=True, separators=(",", ":"),
@@ -271,8 +271,8 @@ class LiveLLM:
         _acquire(budget)
         try:
             reservation = budget.reserve(estimate, max_output_tokens)
-            # httpx timeout 限制各 I/O 阶段，不是整次请求的外部 kill 硬界限。
-            # deadline 在调用前后检查；跨进程强制终止由上层执行器负责。
+            # httpx timeouts limit individual I/O phases, not an external hard-kill deadline for the whole request.
+            # Check deadlines before and after calls; the higher-level executor handles forced termination across processes.
             timeout = min(self.config.timeout_s, budget.remaining_seconds)
             if timeout <= 0:
                 budget.finish(reservation)

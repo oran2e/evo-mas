@@ -1,8 +1,8 @@
 # EVO-MAS 协作工作台操作手册
 
-面向学生与现场演示者 · 源码核对日期：2026-11-24
+面向学生与现场演示者 · 本轮状态更新日期：2026-11-24。依据当前续验记录与当前工作树源码；历史材料中的旧日期仅保留其来源，不作为新的验收依据。
 
-本文对应当前工作树中的 `mas.web → ui/app → CollaborationSession`。它是一份操作脚本，不是实验成绩单。**下文所有命令、任务目标、checks、预期输出及演示流程均为待演示脚本，不表示本次已启动服务、调用模型、运行测试或发布代码。** 实际结果应另行按任务 ID 留证；未出现的结果不得补写为成功。
+本文对应当前工作树中的 `mas.web → ui/app → CollaborationSession`。命令、目标、checks 与预期观察是复现脚本，执行结果须另行留证。本轮未启动真实 HKGAI triage 实验，因此没有本轮模型结果；此前失败记录仍应保留。客服检索归一化主 Demo 已从 Web 8876 实际提交，涉及实现、交接、审阅与待 Docker 审批，尚无执行结论。第 4.4 节说明这条真实场景的操作步骤，第 12.2 节提供 triage 复现协议；未出现的结果不得补写为成功。
 
 ## 1. 先知道要完成什么
 
@@ -16,11 +16,12 @@
 
 同一 session 内角色串行执行，共享预算；界面中的多个角色不代表并行推理。默认不开 Python/Git 也可完成源码生成、静态审阅及文档 smoke，但这不能证明 Python 测试已运行。真实执行见第 9 节。
 
-### 1.1 两个入口，按目的选择
+### 1.1 操作入口，按目的选择
 
 - **第一次操作（第 3 节）**：先离线启动，点击“载入演示任务”，核对预填后手动创建。离线模板仅检查固定产物，不展示智能协作。
 - **快速 LIVE 消息展示（第 6 节）**：同一个按钮按服务模式预填 coordinator + reviewer 的消息任务。页面模板与本手册统一使用 `DEMO_READY` / `REVIEW_READY`。
-- **课程主展示（第 4–5 节）**：点“新建任务”，选“空白任务”，只选协调者，复制源码交接目标和六项 checks；这是有先后依赖的委派链，与双角色预填模板不同。
+- **源码交接基础展示（第 4.1–4.3、5 节）**：点“新建任务”，选“空白任务”，只选协调者，复制源码交接目标和六项 checks；这是有先后依赖的静态审阅链。
+- **本轮真实主 Demo（第 4.4 节）**：跟踪 Web 8876 已提交的客服检索归一化任务，核对交接、审阅及 Docker 审批快照；当前无执行结论，不能把基础脚本的预期当作本次结果。
 
 右上“使用指南”提供六步速览。任务和 automation 各自保留当前页面内草稿；关闭再打开不会清空，刷新页面不保证保留。明确点击“空白任务”或“演示”模板会替换目标、角色和 checks。存在任务草稿时，“载入演示任务”先保留草稿，须主动选择模板才能替换。模板不发起模型请求，也不自动提交。
 
@@ -57,7 +58,7 @@ python -m pip install -r requirements.txt
 mkdir -p runs
 ```
 
-依赖清单为 `openai>=1.40,<2`、`python-dotenv>=1.0,<2`、`pytest>=8.0,<9`、`ruff>=0.6,<1`。确认 clone 后确实有 `mas/web.py`、`ui/app/index.html` 和 `bench/platform_eval.py`；本文核对的是本地当前工作树，远端默认分支不保证包含尚未提交的功能。缺少入口时，应取得相应版本，不能用旧 UI 代替。
+依赖清单为 `openai>=1.40,<2`、`python-dotenv>=1.0,<2`、`pytest>=8.0,<9`、`ruff>=0.6,<1`。确认 clone 后确实有 `mas/web.py`、`ui/app/index.html` 和需要的评测入口。上一轮 PR #3–#9 已在 #2 上堆叠推送，各当前 SHA CI 成功，但尚未合并，远端默认分支不保证包含这些功能。本轮工作树另有未提交改动及新增的 `bench/triage_eval.py`、`bench/triage_tasks.json`、`tests/test_triage_eval.py`；运行第 12.2 节前须确认取得这些文件及对应版本。缺少入口时不能用旧 UI 或旧 harness 代替，也不能把上一轮 CI 当成本轮验收。
 
 本机已有目录：
 
@@ -175,6 +176,18 @@ coordinator：写 final.md，包含原样标记 NORMALIZE_HANDOFF_COMPLETE，以
 | coordinator 最终提交 | `final.md` 为主 artifact；附加文件仍使用本 frame 获交接的真实路径 | 只在工作区留文件，未列入 finish 提交清单 |
 
 向同一接收角色交接同名但不同内容的文件会触发 `HANDOFF_CONFLICT`。本演示用单次实现和单次审阅避免反复覆盖；需要迭代时明确规划新文件名或创建新任务。
+
+### 4.4 本轮真实主 Demo：客服检索归一化与待审批执行
+
+**状态记录（2026-11-19）：已从 Web 8876 实际提交，当前跟踪实现、交接、审阅及待 Docker 审批，尚无执行结论。** 此处的“客服检索”指客服检索文本归一化场景，不据名称推定 `web_search` 已调用或联网检索已验收；也不是第 12.2 节批量工单分流实验。下列步骤用于核对已有任务或在独立新任务中复现，不补造未采集的 job ID、源码或输出。
+
+1. 打开 8876 对应服务的实际地址，确认 LIVE、当前任务 ID 和服务能力。优先进入已提交任务查看状态，避免重复创建；记录现有目标、预算和 checks。端口号是本轮提交记录，不是今后服务持续存活的保证。
+2. 查看 coordinator → coder 的实现委派，打开实际提交的归一化源码、测试与说明。核对接口及 NFKC → casefold → `" ".join(text.split())` 顺序，并覆盖空字符串、全空白、全角字符、Unicode 大小写折叠等边界；复现基础规格可用第 4.1 节六例。文件名以实际提交为准。
+3. 按 `mapping.original_name/path` 核对源码与测试已交给 reviewer，读取真实审阅意见。reviewer 只能针对自己收到的文件请求 `python_run`；如入口实际为 `tests.py`，请求为 `python_run(path="tests.py")`。不要猜交接路径或把静态意见写成执行通过。
+4. 需要执行时，宿主先按第 9.1 节配置 Docker 后端。人工核对待审批请求的代码快照、所有输入文件 SHA-256、argv、digest 镜像与限制后，在对应审批卡输入 `yes` 并明确批准，或拒绝。**审批只针对该次快照，不是整个任务、后续源码或历史请求的通行授权；不得让模型自批，也不得把批准回调注册为模型工具。** 原工作区后续变动不会改变已展示的快照；修改代码须产生新的执行请求并重新审批。
+5. 审批后才核对真实 `returncode`、`stdout`、`stop_reason` 和输入绑定，并让 coordinator 据实汇总。超时、拒绝、过期或未返回均如实记录；只有候选文档或文本 checks 通过不构成执行结论。当前记录保持“待审批，尚无执行结论”，获得证据后再更新。
+
+如需新建同类任务，只选 coordinator、取消记忆，用第 4.1 节实现规格，将静态限定改为“交接后 reviewer 请求 Docker 执行并等待人工审批，按实际结果汇总”；同时替换第 4.2 节静态 checks，不能沿用“未执行 Python 测试”的标记来证明执行成功。后端未配置时先停留在源码/静态审阅阶段；新服务不会自动复制旧任务源码，输入交接边界见第 9.1 节。
 
 ## 5. 8–10 分钟现场顺序
 
@@ -296,7 +309,7 @@ python -m mas.web --root runs/web-python-guide --port 8874 \
 
 新服务和新 job 不会自动拥有旧源码。要验证原 demo 的同一份代码，应由宿主另行安排按内容哈希绑定的输入交接；当前 UI 没有上传旧工作区或一键原样重跑功能。重新生成源码后运行，只能证明本次生成的代码，不能替旧文件作证。followup 也只有可能被截断的文本摘录，不是原文件复制协议。
 
-出现 Python 审批卡时，核对代码全文、实际 argv、image、输入文件名及 SHA-256。输入 `yes` 解锁“明确批准此操作”，再点击；不接受时点“拒绝此操作”。批准只针对这一请求，不能沿用历史批准。默认审批等待 120 秒，等待期间共享时间预算仍在计时。
+出现 Python 审批卡时，核对代码全文、实际 argv、image、输入文件名及 SHA-256。输入 `yes` 解锁“明确批准此操作”，再点击；不接受时点“拒绝此操作”。批准只针对这一请求所展示的输入快照，不能沿用历史批准或授权后续源码。必须由人决定，模型不得自批；`ApprovedPythonRunner` 的宿主批准回调不得注册为模型工具。默认审批等待 120 秒，等待期间共享时间预算仍在计时。
 
 运行器对工作区内允许文件制作快照，最多 16 个输入文件；使用只读 `/work`、禁网容器、资源限制、30 秒运行上限和 64 KiB 输出限制。固定 bootstrap 支持 `tests.py` 从同目录导入 `solution.py`。没有宿主 Python/shell 回退。实际通过应检查退出码、测试输出、停止原因和输入哈希；Web 的文本 checks 仍只是 smoke，不会因此升级成代码级独立验收。
 
@@ -376,7 +389,9 @@ Web checks 最多 16 项，每项必须且只能有 `agent/path/contains`。路�
 | 文件工具与 Python 后端 | `mas/platform_tools.py:231`，`WorkspaceTools`；`mas/platform_tools.py:314`，`ApprovedPythonRunner` | unavailable、快照、审批、容器运行 |
 | Git 发布后端 | `mas/git_publish.py:155`，`ApprovedGitPublisher` | 固定宿主目标与逐次批准 |
 | 记忆写入门槛 | `mas/platform.py:829`，`_save_memory`；`mas/memory/store.py` | task 验证与 smoke 区分 |
-| CLI 与开发评测 | `mas/chat.py:56`，`main`；`bench/platform_eval.py`，`main` | 与 Web 的配置和 checks schema 差别 |
+| CLI 与原开发评测 | `mas/chat.py:56`，`main`；`bench/platform_eval.py`，`main` | 与 Web 的配置和 checks schema 差别 |
+| 严格 JSON triage | `bench/triage_eval.py:91`，`strict_json`；`:112`，`exact_match`；`:326`，`_run_repetitions`；`:406`，`main` | 输入与输出严格校验、同预算轮换、独立训练副本、validate-only/live |
+| triage 数据与离线测试 | `bench/triage_tasks.json`；`tests/test_triage_eval.py` | 1 train / 2 eval、实例分离、协议反例与隔离测试 |
 
 前端实际使用的接口如下；浏览器自动携带同源会话的 CSRF token，手工 POST 缺少 Host/Origin/CSRF 校验条件会被拒绝。
 
@@ -438,7 +453,57 @@ python -m pytest -q tests/test_chat.py tests/test_platform.py tests/test_group_d
   tests/test_web.py tests/test_automation.py tests/test_platform_eval.py
 ```
 
-### 12.2 每次演示保存什么
+### 12.2 严格 JSON triage 开发实验
+
+**当前状态（2026-11-24）：协议实现、105 项 triage 专项测试及 validate-only 校验已通过；本轮没有启动真实 HKGAI，因此没有本轮模型结果。** 此前 live 尝试的失败记录应原样保留，不重复启动来覆盖失败。入口为 `bench/triage_eval.py`，固定数据为 `bench/triage_tasks.json`，离线协议测试为 `tests/test_triage_eval.py`。它与第 12.1 节 contains harness 是两个不同协议，CLI 参数不能混用。
+
+在项目根目录、已安装依赖的 Python 环境中，先确认 `runs` 父目录存在。每次选择**不存在**的新输出目录，祖先目录须可信且无符号链接；示例目录如已使用，换新后缀，不覆盖历史证据。
+
+```bash
+# 仅校验固定数据与协议，不读取凭据、不调用模型，也不产生能力成绩。
+python -m bench.triage_eval --tasks bench/triage_tasks.json \
+  --backend validate-only --output runs/triage-guide-validate-01 \
+  --max-calls 14 --max-tokens 70000 --seconds 100
+
+# 离线协议回归；脚本化回复只验证 harness，不作为真实模型结果。
+python -m pytest -q tests/test_triage_eval.py
+
+# 另行复现真实 HKGAI；先替换为宿主私有配置文件的绝对路径。
+python -m bench.triage_eval --tasks bench/triage_tasks.json \
+  --backend live --allow-live --env-file /absolute/path/.env \
+  --output runs/triage-guide-live-01 \
+  --max-calls 14 --max-tokens 70000 --seconds 100
+```
+
+默认 backend 为 `validate-only`；它不接受 `--allow-live` 或 `--env-file`。live 必须同时提供显式授权参数和存在的绝对配置文件路径，只读取该文件，不合并进程环境。此入口**没有 fake backend，也没有 `--modes`、`--manifest` 或重复次数参数**；三个模式和 3 rep 在协议中固定。预算参数只能在非负范围内调低，不能超过 14 calls、70000 tokens、100 秒；调整后须报告实际预算，不能与默认协议混记。
+
+规则与宿主判定：
+
+- 每条文本依次执行 `unicodedata.normalize("NFKC", text)`、`casefold()`、`" ".join(text.split())`。空文本仍须输出；`str.split()` 的 Unicode 空白语义不等于删除所有不可见字符，例如 U+200B 零宽空格保留。
+- 在归一化结果中按**子串**匹配：`refund` 或“退款”为 billing 条件，`login` 或“登录”为 account 条件；同时命中为 `human`，单独命中分别为 `billing`/`account`，否则 `general`。不额外引入词边界匹配。
+- 最终明确提交 `result.md`（或 `original_name=result.md` 的宿主交接映射文件），`files=[]`。文件内容必须为纯 JSON 数组，按输入原始顺序逐项输出且仅有 `id/category/normalized` 三个字符串字段。宿主读取完整文件并精确比较解析后的值；允许合法 JSON 排版空白和键顺序变化，不允许 Markdown 围栏、解释、重复键、NaN/Infinity、额外字段、错序、漏项或多项。
+- `completed=true` 还要求会话正常完成、宿主验收通过、精确匹配成立，且实际 elapsed、calls、计费预算 tokens 均未超限。仅 `exact_match=true` 或进程退出 0 不能替代完成判定。
+
+固定实验规模与隔离：
+
+| 项目 | 协议与统计口径 |
+| --- | --- |
+| 数据划分 | 1 个训练 task、2 个 eval task；task/record ID 全局唯一，train/eval 归一化文本不重叠。属于 task-instance-disjoint，**非 family-disjoint** |
+| 重复与分母 | 3 rep × 3 模式 × 2 eval = **18 eval**，每模式 6 次；每 rep 另做 1 次 memory 训练，共 **3 train**，训练成本单列 |
+| 顺序 | 每 rep 先训练，再依次轮换 single→multi→memory、multi→memory→single、memory→single→multi；各模式使用同一任务列表顺序 |
+| 预算 | 每个 train/eval task 独立上限 14 calls / 70000 tokens / 100 秒，多角色共享该 task 预算；同预算上限不等于相同实际消耗 |
+| single | coder 入口，关闭记忆，只有 `fs_read/fs_write/fs_list/finish` |
+| multi | coordinator 入口，关闭记忆，增加 `delegate/message` 与自动调度 |
+| memory | 与 multi 相同角色/工具权限，每 rep 重新训练；每个 eval 复制该 rep 训练记忆，eval 经验不回流、不跨题累计 |
+| 工具边界 | 仅 Markdown 文件与允许的协作工具；不执行 Python/Git、不联网搜索，也不提供人工交互工具 |
+
+所有目标均包含完整规则，记忆不是唯一答案源。训练失败仍保留该失败及成本，后续以实际训练副本运行；不能伪造经验或筛掉失败 rep。记忆使用真实会话存储与检索，不是模型参数训练；有检索不等于被有效使用，零检索也应如实报告。固定数据、轮换与预算可复现，但 LiveLLM 未提供 seed/temperature 控制，不保证响应逐字复现。100 秒是同步边界预算，不是阻塞 I/O 的硬终止；超时的实际 elapsed 如实记录并判失败。
+
+完成后读取输出目录的 `results.json` 与 `report.md`：核对 backend、tasks/rules 哈希、Python/Unicode 版本、3 个 repetition、逐次 outcome 与模式聚合。失败、预算耗尽和等待人工均计入评测分母；未知 tokens 保留 `null`，`known_tokens` 只是已观测部分，`budget_charged_tokens` 可能含保守预留扣费，不能互相替代。训练聚合与 eval 聚合分开，必要时由逐 rep 数据报告波动。CLI 退出 0 只表示报告生成，不保证任务通过；未产生完整报告时记录“待写入/未完成”，不按目录存在推定成绩。
+
+报告保留任务、规则、逐次指标及 memory retrieval IDs；当前脚本在 live 运行中保留权限为 700 的私有 sessions 和逐任务 checkpoint，以便中途失败后仍能追溯已完成任务；仅 `report.md`、`results.json`、`checkpoint.jsonl` 适合公开，不能公开 sessions。实验不持久化密钥、原始转录、候选正文或原始异常到公开文件。引用结果时注明 **development / non-official**，不能把严格 oracle 的通过率扩展为一般客服能力、代码执行正确率或官方成绩。两个 eval task、3 rep 不足以证明显著提升，更不能把同一规则族内实例分离写成跨任务族泛化。
+
+### 12.3 每次演示保存什么
 
 | 证据 | 应记录内容 | 分享边界 |
 | --- | --- | --- |
@@ -489,7 +554,9 @@ python -m pytest -q tests/test_chat.py tests/test_platform.py tests/test_group_d
 
 “代码运行验证完成”还必须有获批执行的真实结果及输入绑定；“发布完成”还需真实发布与独立远端核查。这两项不属于基础文档 smoke 的默认完成条件。
 
-本文版本依据为 2026-11-24 本地工作树源码核对，没有假设发布标签，也没有把其他文档的历史测试计数或 live 摘要搬作本次结果。进一步契约见 [MVP 说明](MVP.md)，项目导航见 [README](../README.md)。
+本轮状态日期为 **2026-11-24**。当前工作树续验完整 pytest 为 **2326 passed、4 skipped**；triage 专项为 **105 passed**，CI 口径 Ruff 与 diff-check 通过，validate-only 产物已生成。4 个 skipped 是需显式启用的 Docker 项，不代表容器测试已运行；本轮未核验远端 CI、Docker 或真实模型效果。注释英文化及此前 AST 记录保留为历史范围结论，不覆盖新增 triage 实现。
+
+上一轮 PR #3–#9 已在 #2 上堆叠推送，各当前 SHA CI 成功，尚未合并；当前工作树另有本轮改动，不能用上一轮 CI 替代本轮远端验收，也不假定默认分支包含未合并内容。本轮未启动真实 HKGAI triage，因此暂无本轮模型结果；8876 主 Demo 待 Docker 审批、尚无执行结论。外部课程 PPT 共 12 页，结构与 notes 核验完成、视觉复核未完成；这不改变角色文件工具仅支持文本/代码的边界。进一步契约见 [MVP 说明](MVP.md)，项目导航见 [README](../README.md)。
 
 已知限制：单 session 同步串行；角色共用预算；默认 24 calls、200000 tokens、300 秒、每 frame 12 turns，Web 最多并发 4 个 job。时间预算在同步调用边界检查，不是阻塞模型/工具调用的硬终止。任务过长、人工等待或反复消息都可能耗尽预算。
 

@@ -1,4 +1,4 @@
-"""离线测试：所有 subprocess.run 均替换，不执行 Git 或网络操作。"""
+"""Offline tests: replace every subprocess.run call; perform no Git or network operations."""
 import hashlib
 import os
 import shlex
@@ -17,7 +17,7 @@ BRANCH = "mvp/test-1"
 
 @pytest.fixture
 def workspace():
-    # 不使用项目 conftest 的持久 tmp_path，避免新增其他项目文件。
+    # Do not use the persistent tmp_path from the project conftest, to avoid creating other project files.
     with tempfile.TemporaryDirectory(prefix="git-publish-test-") as folder:
         base = Path(folder).resolve()
         root = base / "agent"
@@ -283,7 +283,7 @@ def test_git_arguments_and_environment_isolation(workspace, git_stub, monkeypatc
 @pytest.fixture
 def gh_paths(workspace):
     base, _, _ = workspace
-    # 只有不可执行的测试内容；subprocess 始终 mock，绝不调用真实 gh。
+    # Test content is non-executable; subprocess is always mocked, and real gh is never invoked.
     helper = base / "trusted gh ' ; $(unused)"
     helper.write_text("测试占位，不得执行\n")
     helper.chmod(0o700)
@@ -308,7 +308,7 @@ def test_host_gh_helper_and_config_are_explicit_and_private(
                        remote="https://evil.invalid/repo.git", branch="main")
         return True
 
-    # 除已选快照以外不允许读任何文件，尤其不读取 gh 配置或 helper 内容。
+    # Allow no file reads beyond the selected snapshots, especially gh configuration or helper contents.
     original_fdopen = os.fdopen
     source_identity = (root / "hello.py").stat()
 

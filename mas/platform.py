@@ -1,4 +1,4 @@
-"""有界的单进程协作会话；暂停状态仅保存在当前实例，不支持重启恢复。"""
+"""Bounded single-process collaboration session; paused state lives only in this instance and cannot be restored after restart."""
 from __future__ import annotations
 
 import copy
@@ -166,18 +166,21 @@ class _Frame:
 
 
 class CollaborationSession:
-    """tool_factory(agent, workspace) 是受信宿主工厂；verifier() 返回非空 checks。
+    """tool_factory(agent, workspace) is a trusted host factory; verifier() returns nonempty checks.
 
-    checks 必须为非空字典列表且每项 passed 是严格 bool。subtask_verifier
-    (agent, goal, workspace, candidate) 在每个完成 frame（含顶层）调用，独立于最终 verifier。
-    无 hook 的 finish 仅为 candidate；子任务 rate = verified / 全部已启动及待调度子任务，
-    包含未完成委派，零分母或未配置 hook 时为 None。顶层 run frame 不计入子任务。
-    run_group 的所有角色及消息调度 frame 均计入，统计跨续聊累计。
+    checks must be a nonempty list of dictionaries, each with a strictly bool passed value.
+    subtask_verifier(agent, goal, workspace, candidate) runs for every completed frame, including
+    the top-level frame, independently of the final verifier. Without a hook, finish is only a
+    candidate. The subtask rate is verified / all started and pending subtasks, including unfinished
+    delegations; it is None if the denominator is zero or no hook is configured. The top-level run
+    frame is not a subtask. All run_group role frames and message-dispatch frames count, and
+    statistics accumulate across conversation continuations.
 
-    所有公开调用必须在创建实例的同一线程串行进行，不支持跨线程/进程或并发执行。
-    宿主回调中仅允许 post_message/human_message 排队，最终验收和记忆保存期间拒绝再入。
-    event_sink 只允许受信宿主使用：收到独立副本的脱敏事件（不含正文、路径和异常原文），
-    不是按角色授权的前端数据接口。Python/Git 审批仍由宿主工具负责。
+    All public calls must run serially on the instance-creating thread; cross-thread/process and
+    concurrent execution are unsupported. Host callbacks may only enqueue via post_message/human_message;
+    reentry is rejected during final acceptance and memory saving. event_sink is for trusted hosts only:
+    it receives independent copies of sanitized events, without body text, paths, or raw exceptions.
+    It is not a frontend data interface with per-role authorization. Host tools still handle Python/Git approval.
     """
 
     def __init__(self, root: Path, llm, budget: Budget, *, human=None,
@@ -222,7 +225,7 @@ class CollaborationSession:
             workspace = self.root / "workspaces" / agent
             workspace.mkdir(mode=0o700, parents=True)
             self.workspaces[agent] = workspace
-            # 交接与产物验证始终使用真实安全文件后端，不信任注入工具的产物声明。
+            # Handoff and artifact validation always use the real secure file backend; do not trust artifact claims from injected tools.
             self.files[agent] = WorkspaceTools(workspace)
             self.tools[agent] = (tool_factory(agent, workspace) if tool_factory
                                  else self.files[agent])
@@ -252,14 +255,14 @@ class CollaborationSession:
         with (self.root / "audit.jsonl").open("a", encoding="utf-8") as stream:
             stream.write(json.dumps(record, ensure_ascii=True) + "\n")
         if self.event_sink is not None and not self._emitting:
-            # 模型可控制文件名等字段；前端回调只收到宿主产生的元数据。
+            # The model controls fields such as filenames; frontend callbacks receive only host-generated metadata.
             safe_keys = {"actor", "event", "frame", "child", "id", "sender", "recipients",
                          "recipient", "tool", "ok", "error", "approved", "stage", "verification"}
             safe = copy.deepcopy({key: value for key, value in record.items() if key in safe_keys})
             self._emitting = True
             try:
                 self.event_sink(safe)
-            except Exception:  # noqa: BLE001 — 不记录异常原文，也不递归调用失败的 sink。
+            except Exception:  # noqa: BLE001 — Do not log raw exceptions or recursively invoke a failed sink.
                 self._event("host", "event_sink_error", error="EVENT_SINK_ERROR")
             finally:
                 self._emitting = False
@@ -273,7 +276,7 @@ class CollaborationSession:
                   "附加实现用 finish.files 交回；按交接映射 original_name 识别原文件。"
                 + (_AUTO_MESSAGE if self.auto_dispatch else _DESCRIPTIONS["message"])})
         frame = _Frame(agent, goal, transcript, parent_call=parent_call)
-        # 先登记 frame，确保检索、交接等宿主边界失败也进入未完成统计。
+        # Register the frame first so failures at host boundaries such as retrieval or handoff also count as unfinished work.
         self.frames.append(frame)
         self.stack.append(frame)
         if parent_call is not None or dispatched:
@@ -315,7 +318,7 @@ class CollaborationSession:
                     error=None if ok else code)
 
     def _deadline(self):
-        # 仅在同步边界检查，不宣称能硬终止阻塞中的模型、审批或工具。
+        # Check only at synchronous boundaries; do not claim to forcibly terminate blocked model, approval, or tool calls.
         if self.budget.remaining_seconds <= 0:
             raise BudgetExceeded("BUDGET_EXCEEDED")
 
@@ -340,7 +343,7 @@ class CollaborationSession:
 
     @_session_call
     def human_message(self, text, recipients):
-        """只入队，不启动执行；开启调度时由下一次 drive 消费。"""
+        """Enqueue only, without starting execution; when scheduling is enabled, the next drive consumes the message."""
         self._deadline()
         result = self._message("human", text, recipients, self.stack[-1].id if self.stack else "session")
         self._deadline()
@@ -348,11 +351,12 @@ class CollaborationSession:
 
     @_session_call
     def post_message(self, text, recipients):
-        """运行/暂停时只入队；completed 且开启调度时同步续聊，返回 queued 信息及 result。
+        """Only enqueue while running or paused; when completed with scheduling enabled, continue synchronously and return queued information plus result.
 
-        保留原顶层候选、最终 verifier、预算和累计 max_dispatches，不刷新时限。
-        new 请先 run/run_group；failed 不能续跑；暂停须 resume，消息不能替代审批。
-        默认未开启调度时只入队。回调内不会递归驱动执行。
+        Preserve the original top-level candidate, final verifier, budgets, and cumulative max_dispatches;
+        do not reset the deadline. In new state, call run/run_group first; failed sessions cannot continue.
+        Paused sessions require resume; messages cannot substitute for approval. By default, with scheduling
+        disabled, only enqueue. Callbacks never recursively drive execution.
         """
         if self.status not in ("running", "waiting_human", "completed"):
             raise ValueError("SESSION_NOT_POSTABLE")
@@ -379,10 +383,11 @@ class CollaborationSession:
 
     @_session_call
     def run_group(self, goal, recipients, verifier=None):
-        """启动显式角色群聊并开启自动调度；顺序执行，不插入 coordinator 或隐式广播。
+        """Start an explicit role group chat with automatic scheduling; execute sequentially without inserting a coordinator or implicitly broadcasting.
 
-        recipients 可含 human（仅收件），必须至少含一个角色。所有初始角色计入
-        max_dispatches；candidate 为首个完成的群聊候选，各角色结果见 subtasks。
+        recipients may include human (receive-only) and must include at least one role. All initial roles
+        count toward max_dispatches; candidate is the first completed group-chat candidate, and subtasks
+        contains the results for each role.
         """
         if self.status != "new":
             raise ValueError("SESSION_ALREADY_STARTED")
@@ -399,7 +404,7 @@ class CollaborationSession:
             self._deadline()
         except BudgetExceeded:
             return self._abort("BUDGET_EXCEEDED")
-        except Exception:  # noqa: BLE001 — 不泄露宿主异常。
+        except Exception:  # noqa: BLE001 — Do not expose host exceptions.
             return self._abort("RUNTIME_ERROR")
         return self._drive()
 
@@ -423,7 +428,7 @@ class CollaborationSession:
             self._deadline()
         except BudgetExceeded:
             return self._abort("BUDGET_EXCEEDED")
-        except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+        except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
             return self._abort("MEMORY_ERROR")
         return self._drive()
 
@@ -496,14 +501,14 @@ class CollaborationSession:
             return result
         except BudgetExceeded:
             raise
-        except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+        except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
             return _failure("TOOL_ERROR")
         finally:
             self._deadline()
 
     def _read(self, agent, path):
         self._deadline()
-        # 直接复用安全文件层的完整字节读取，不经过显示输出的截断路径。
+        # Reuse the secure file layer to read all bytes directly, bypassing display-output truncation.
         data = self.files[agent]._files.data(path)
         self._deadline()
         return data.decode("utf-8")
@@ -587,7 +592,7 @@ class CollaborationSession:
                 raise
             except ValueError as error:
                 return _failure("HANDOFF_CONFLICT" if str(error) == "HANDOFF_CONFLICT" else "HANDOFF_FAILED")
-            except Exception:  # noqa: BLE001 — 交接边界仅返回固定错误码。
+            except Exception:  # noqa: BLE001 — Return only fixed error codes at the handoff boundary.
                 return _failure("HANDOFF_FAILED")
             self._deadline()
             child = self._push(args["goal"], agent, call)
@@ -596,7 +601,7 @@ class CollaborationSession:
                          for path, original, text in inputs]
             except BudgetExceeded:
                 raise
-            except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+            except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
                 self.stack.pop()
                 child.subtask["status"] = "incomplete"
                 self._failures.append((child, "handoff", "HANDOFF_FAILED"))
@@ -636,7 +641,7 @@ class CollaborationSession:
                                                copy.deepcopy(frame.candidate))
                 self._deadline()
                 if checks is None:
-                    # None 表示此 frame 未配置验收，不能视为通过。
+                    # None means acceptance checks are not configured for this frame; it must not count as a pass.
                     code = None
                 elif not _valid_checks(checks):
                     code = "INVALID_SUBTASK_VERIFIER_CHECKS"
@@ -646,7 +651,7 @@ class CollaborationSession:
                     code = None
             except BudgetExceeded:
                 raise
-            except Exception:  # noqa: BLE001 — hook 的文本和异常不进入报告或记忆。
+            except Exception:  # noqa: BLE001 — Hook text and exceptions must not enter reports or memory.
                 self._deadline()
                 code = "SUBTASK_VERIFIER_ERROR"
             if code:
@@ -697,7 +702,7 @@ class CollaborationSession:
                 except BudgetExceeded:
                     self._unknown_usage |= self.budget.calls > calls_before
                     return self._abort("BUDGET_EXCEEDED")
-                except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+                except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
                     self._unknown_usage = True
                     self._deadline()
                     return self._abort("LLM_ERROR")
@@ -721,7 +726,7 @@ class CollaborationSession:
                     **({"tool_calls": [{"id": c.id, "type": "function", "function": {
                         "name": c.name, "arguments": c.arguments}} for c in calls]} if calls else {})})
                 if len(calls) != 1:
-                    # 整批拒绝并补齐全部响应，不执行其中任何操作，也不丢失暂停后的调用。
+                    # Reject the entire batch and complete every response; execute none of its operations and do not lose calls after a pause.
                     for call in calls:
                         self._respond(frame, call, _failure("ONE_TOOL_PER_TURN"))
                     if not calls:
@@ -733,7 +738,7 @@ class CollaborationSession:
                     result = self._execute(frame, call)
                 except BudgetExceeded:
                     raise
-                except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+                except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
                     result = _failure("TOOL_ERROR")
                 self._deadline()
                 if result is None:
@@ -770,7 +775,7 @@ class CollaborationSession:
             return self._result()
         except BudgetExceeded:
             return self._abort("BUDGET_EXCEEDED")
-        except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+        except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
             return self._abort("RUNTIME_ERROR")
 
     def _complete(self):
@@ -783,13 +788,13 @@ class CollaborationSession:
                 self._deadline()
                 if not _valid_checks(checks):
                     return self._abort("INVALID_VERIFIER_CHECKS")
-                # 不将 verifier 的任意文本或异常带到安全摘要。
+                # Keep arbitrary verifier text and exceptions out of the safe summary.
                 self.checks = [{"passed": c["passed"]} for c in checks]
                 self.passed = all(c["passed"] is True for c in checks)
                 self.verification = "verified" if self.passed else "rejected"
             except BudgetExceeded:
                 raise
-            except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+            except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
                 self._deadline()
                 return self._abort("VERIFIER_ERROR")
         self._deadline()
@@ -808,7 +813,7 @@ class CollaborationSession:
         self.status, self.error = "failed", code
         self.passed, self.verification = False, "rejected"
         self.pending = None
-        # 失败终止也补齐仍悬置的 delegate 响应，保留可审计的完整协议。
+        # Complete outstanding delegate responses even on failure termination, preserving a complete, auditable protocol.
         for transcript in self.transcripts.values():
             outstanding = {}
             for message in transcript:
@@ -854,14 +859,14 @@ class CollaborationSession:
                         "宿主观察事实：" + evidence + "本 frame 提交非空文本候选。"
                         "以下工具返回 ok=True（不代表语义正确或其他子任务独立成功）："
                         + ", ".join(tools), verified=True)
-            except Exception:  # noqa: BLE001 — 宿主边界只返回安全错误码，不能泄露异常原文。
+            except Exception:  # noqa: BLE001 — Return only safe error codes at the host boundary; never expose raw exceptions.
                 self._event(frame.agent, "memory_error", error="MEMORY_ERROR")
 
     def _result(self):
         pending = self._pending_dispatches()
         verified = sum(task["verification"] == "verified" for task in self.subtasks)
         failed = sum(task["verification"] == "failed" for task in self.subtasks)
-        # 同角色未读消息由下一次 _inbox 合并；活动 frame 会自行收件，无需新增任务。
+        # The next _inbox merges unread messages for the same role; active frames collect their own messages without new tasks.
         active_agents = {frame.agent for frame in self.stack if not frame.completed}
         pending_tasks = len({agent for _, agent in pending} - active_agents)
         total = len(self.subtasks) + pending_tasks
@@ -873,7 +878,7 @@ class CollaborationSession:
             "subtask_count": total, "subtask_verified_count": verified,
             "subtask_failed_count": failed, "subtask_unverified_count": total - verified - failed,
             "subtask_completion_rate": (verified / total if self.subtask_verifier is not None and total else None),
-            # pending_dispatch_count 保留消息/接收者队列条数；pending_task_count 为新增 frame 数。
+            # pending_dispatch_count counts queued message/recipient entries; pending_task_count counts new frames.
             "dispatch_count": self._dispatches, "pending_dispatch_count": len(pending),
             "pending_task_count": pending_tasks,
             "pending_dispatches": [{"id": message.id, "agent": agent} for message, agent in pending],

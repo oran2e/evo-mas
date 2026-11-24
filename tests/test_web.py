@@ -1,4 +1,4 @@
-"""不连接网络：HTTP handler 使用内存 socket，真实会话使用专属线程。"""
+"""No network connections: the HTTP handler uses an in-memory socket, and real sessions use dedicated threads."""
 import io
 import json
 import os
@@ -13,6 +13,125 @@ from mas.automation import QueueError
 from mas.llm import FakeLLM, Reply, ToolCall
 from mas.platform import CollaborationSession
 from mas.web import HumanInbox, RequestHandler, WebApplication
+
+
+@pytest.mark.parametrize("count", [0, 1, 16, 17, 64])
+def test_message_batch_fifo_and_limit(count):
+    job = web._Job()
+    for index in range(count):
+        job.messages.put_nowait({"text": str(index), "recipients": ["human"]})
+    calls = []
+    session = SimpleNamespace(post_message=lambda text, recipients: calls.append((text, recipients)))
+    owner = SimpleNamespace(stopping=False)
+    budget = SimpleNamespace(remaining_seconds=10)
+    WebApplication._pump_messages(owner, job, session, budget)
+    assert calls == [(str(index), ["human"]) for index in range(min(count, 16))]
+    assert job.messages.qsize() == max(0, count - 16)
+    if count > 16:
+        assert job.messages.get_nowait()["text"] == "16"
+
+
+def test_message_batch_without_session_keeps_queue():
+    job = web._Job()
+    job.messages.put_nowait({"text": "pending", "recipients": ["human"]})
+    WebApplication._pump_messages(SimpleNamespace(stopping=False), job, None,
+                                  SimpleNamespace(remaining_seconds=10))
+    assert job.messages.get_nowait()["text"] == "pending"
+
+
+def test_message_batch_continuous_refill_returns():
+    job = web._Job()
+    job.messages.put_nowait({"text": "0", "recipients": ["human"]})
+    calls = []
+
+    def post(text, recipients):
+        calls.append(text)
+        assert len(calls) <= 16, "continuous producer must yield after one batch"
+        job.messages.put_nowait({"text": str(len(calls)), "recipients": recipients})
+
+    WebApplication._pump_messages(SimpleNamespace(stopping=False), job,
+                                  SimpleNamespace(post_message=post), SimpleNamespace(remaining_seconds=10))
+    assert calls == list(map(str, range(16)))
+    assert job.messages.get_nowait()["text"] == "16"
+
+
+@pytest.mark.parametrize("after_first", [False, True])
+@pytest.mark.parametrize("reason", ["stopping", "closed", "deadline"])
+def test_message_batch_checks_each_item(after_first, reason):
+    from mas.llm import BudgetExceeded
+
+    job = web._Job()
+    for index in range(3):
+        job.messages.put_nowait({"text": str(index), "recipients": ["human"]})
+    owner = SimpleNamespace(stopping=False)
+    budget = SimpleNamespace(remaining_seconds=10)
+    calls = []
+
+    def stop():
+        if reason == "stopping":
+            owner.stopping = True
+        elif reason == "closed":
+            job.inbox.close()
+        else:
+            budget.remaining_seconds = 0
+
+    def post(text, recipients):
+        calls.append(text)
+        stop()
+
+    if not after_first:
+        stop()
+    with pytest.raises(BudgetExceeded if reason == "deadline" else QueueError):
+        WebApplication._pump_messages(owner, job, SimpleNamespace(post_message=post), budget)
+    assert calls == (["0"] if after_first else [])
+    assert job.messages.qsize() == (2 if after_first else 3)
+    assert job.messages.get_nowait()["text"] == ("1" if after_first else "0")
+
+
+def test_message_batch_post_failure_keeps_later_items():
+    job = web._Job()
+    for index in range(2):
+        job.messages.put_nowait({"text": str(index), "recipients": ["human"]})
+
+    def post(*_):
+        raise RuntimeError("synthetic post failure")
+
+    with pytest.raises(RuntimeError, match="synthetic post failure"):
+        WebApplication._pump_messages(SimpleNamespace(stopping=False), job,
+                                      SimpleNamespace(post_message=post), SimpleNamespace(remaining_seconds=10))
+    assert job.messages.qsize() == 1
+    assert job.messages.get_nowait()["text"] == "1"
+
+
+@pytest.mark.parametrize("outcome", ["answer", "close"])
+def test_message_batch_yields_to_inbox(outcome):
+    job = web._Job()
+    job.messages.put_nowait({"text": "synthetic", "recipients": ["human"]})
+    calls = []
+
+    def post(text, recipients):
+        calls.append(text)
+        assert len(calls) <= 16
+        job.messages.put_nowait({"text": text, "recipients": recipients})
+        if len(calls) == 1:
+            if outcome == "answer":
+                job.inbox.answer(next(iter(job.inbox.items)), "synthetic answer")
+            else:
+                job.inbox.close()
+
+    def pump():
+        WebApplication._pump_messages(SimpleNamespace(stopping=False), job,
+                                      SimpleNamespace(post_message=post), SimpleNamespace(remaining_seconds=10))
+
+    if outcome == "close":
+        with pytest.raises(QueueError, match="SERVICE_STOPPED"):
+            job.inbox.ask("human", "synthetic", {}, 10, pump=pump)
+        assert len(calls) == 1
+    else:
+        assert job.inbox.ask("human", "synthetic", {}, 10, pump=pump) == "synthetic answer"
+        assert len(calls) == 16
+    assert job.inbox.items == {}
+    assert job.messages.qsize() == 1
 
 
 def spec(**overrides):
@@ -180,7 +299,7 @@ def test_host_reads_submitted_bytes_only(app, mode, monkeypatch):
         def read(files, path):
             if path == "report.txt":
                 counts.append(path)
-                # finish 校验读一次，subtask 宿主检查时模拟读取失败。
+                # Finish validation reads once; simulate a read failure during the host subtask check.
                 if len(counts) >= 2:
                     raise OSError("模拟不可读")
             return original(files, path)
@@ -208,7 +327,7 @@ def test_final_uses_last_completed_submission_and_rereads_bytes(app):
         return session
 
     app.session_factory = factory
-    # 第二个 coder frame 只提交 new.md；旧 result.md 仍存在但不能成为最终交付。
+    # The second coder frame submits only new.md; the old result.md still exists but must not become the final deliverable.
     app.llm_factory = lambda: FakeLLM([
         call("fs_write", path="result.md", content="目标"),
         call("finish", summary="候选", artifact="result.md"),
@@ -548,6 +667,70 @@ def test_worker_ownership_messages_and_one_shot_human_reply(tmp_path):
         assert any(message["payload"]["text"] == "运行中的补充消息" for message in inbox_messages)
     finally:
         app.close()
+
+
+@pytest.mark.parametrize("stage", ["before", "pump", "wake"])
+@pytest.mark.parametrize("outcome", ["expired", "closed", "answered"])
+def test_inbox_checks_state_around_pump(monkeypatch, stage, outcome):
+    """Terminal mailbox state must not start another synchronous callback."""
+    inbox = HumanInbox()
+    now = [100.0]
+    calls, waits, changes = [], [], []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def transition():
+        if outcome == "expired":
+            now[0] = 110.0
+        elif outcome == "closed":
+            inbox.close()
+        else:
+            inbox.answer(next(iter(inbox.items)), "synthetic answer")
+
+    def changed(waiting):
+        changes.append(waiting)
+        if waiting and stage == "before":
+            transition()
+
+    def pump():
+        calls.append("pump")
+        if stage == "pump":
+            transition()
+
+    def wait(timeout):
+        waits.append(timeout)
+        assert stage == "wake"
+        transition()
+
+    monkeypatch.setattr(inbox.condition, "wait", wait)
+    result = inbox.ask("human", "synthetic", {}, 10, pump=pump, changed=changed)
+    assert result == ("synthetic answer" if outcome == "answered" else None)
+    assert calls == ([] if stage == "before" else ["pump"])
+    assert waits == ([0.05] if stage == "wake" else [])
+    assert changes == [True, False]
+    assert inbox.items == {}
+
+
+def test_inbox_pump_failure_cleans_pending():
+    inbox = HumanInbox()
+    changes = []
+
+    def pump():
+        raise RuntimeError("synthetic pump failure")
+
+    with pytest.raises(RuntimeError, match="synthetic pump failure"):
+        inbox.ask("human", "synthetic", {}, 10, pump=pump, changed=changes.append)
+    assert changes == [True, False]
+    assert inbox.items == {}
+
+
+def test_inbox_already_closed_does_not_notify_or_pump():
+    inbox = HumanInbox()
+    inbox.close()
+    calls = []
+    assert inbox.ask("human", "synthetic", {}, 10,
+                     pump=lambda: calls.append("pump"), changed=calls.append) is None
+    assert calls == []
+    assert inbox.items == {}
 
 
 def test_pending_timeout_budget_and_close(tmp_path):
