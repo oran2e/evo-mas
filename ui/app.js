@@ -143,6 +143,14 @@ function validateReport(data) {
     calls: nullableCount, tokens: nullableCount, usage_complete: boolean,
     elapsed_s: nullableDuration, failure_class: string
   }, `tasks[${index}]`));
+  require(data.summary.total === data.tasks.length, 'summary.total 与 tasks 数量不一致');
+  require(data.summary.passed === data.tasks.filter((task) => task.passed).length,
+    'summary.passed 与 tasks 通过数不一致');
+  const failureKeys = ['predicate_miss', 'budget_exceeded', 'turn_limit'];
+  for (const key of failureKeys) {
+    const actual = data.tasks.filter((task) => !task.passed && task.failure_class === key).length;
+    require(data.summary.failures[key] === actual, `summary.failures.${key} 与 tasks 明细不一致`);
+  }
   // Static projections have no trusted acceptance channel; never display a passed gate even if the JSON claims passed.
   require(Array.isArray(data.gates), 'gates');
   // Each of the four gates must appear exactly once; reject omissions, duplicates, or unknown IDs that could hide blockers.

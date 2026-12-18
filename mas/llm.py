@@ -12,7 +12,6 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 from urllib.parse import urlsplit
 
-
 # Coordinate calls only within this process; separate worker processes need a shared rate limiter.
 CALL_SEMAPHORE = threading.BoundedSemaphore(4)
 

@@ -1,0 +1,39 @@
+[
+  {
+    "title": "EVO-MAS",
+    "seconds": 20,
+    "subtitle": "A Multi-Agent System for Collaborative Coding",
+    "script": "Hello everyone. Our project is EVO-MAS, a multi-agent system for collaborative coding. It connects specialized agents through an explicit workflow, with shared files and human approval for sensitive actions. Today I will explain the architecture, walk through our demo, and summarize the evidence and remaining work.",
+    "source": "Source: project implementation and course-readiness audit."
+  },
+  {
+    "title": "System Architecture",
+    "seconds": 55,
+    "script": "The system has three layers. First, users submit tasks through a web interface or the command line. A queue and worker manage execution and session state. Second, a coordinator delegates work to a coder, reviewer, or researcher. These roles can use the same HKGAI model; their differences come from prompts, context, and tool permissions. Third, the host provides controlled tools, role-specific workspaces, and separate memory. Within one session, actions run sequentially, while separate jobs can run concurrently. This makes the collaboration easier to trace: we can see who produced a file, who reviewed it, and what happens next.",
+    "source": "Source: project audit; CollaborationSession and Web/worker design."
+  },
+  {
+    "title": "Key Implementation Features",
+    "seconds": 50,
+    "script": "Three implementation details are especially important. First, agents hand over actual files using explicit mappings. A reviewer receives the submitted artifact instead of guessing a path in another workspace. Second, human approval is tied to the exact input snapshot and is valid for one action. If the input changes, the previous approval does not apply. Third, each role has separate JSON memory with keyword retrieval. This is stored experience, not model training. We also distinguish review comments from real test execution. A convincing review is useful, but only an execution record can show that a program actually ran.",
+    "source": "Source: project audit; artifact mapping, approval binding and role memory."
+  },
+  {
+    "title": "Demo Workflow",
+    "seconds": 60,
+    "script": "Our demo task is a small text-normalization function. It applies Unicode NFKC normalization, converts text using casefold, and collapses whitespace. For example, the full-width letters ABC and the German word shown here should become the lowercase output on the slide. This is expected behavior, not a new execution result. The coordinator gives the task to the coder. The coder returns the implementation and test files. The reviewer receives those files and checks both the behavior and edge cases, including empty input and mixed whitespace. The coordinator then summarizes the outcome. During a demonstration, we would inspect the handoff and approval record, and verify the exit code and output if execution is approved.",
+    "source": "Source: planned normalization demo; example output is expected behavior."
+  },
+  {
+    "title": "Current Results",
+    "seconds": 50,
+    "script": "We currently have three kinds of evidence, and they should be interpreted separately. A historical web run recorded five model calls and two dispatches, taking about seventeen seconds. A separate Docker run returned exit code zero and reported that both tests passed. The project audit also recorded two thousand one hundred and ninety-four passing offline tests, with four skipped. These results support different parts of the implementation. They do not establish a task success rate, and they do not prove that the current demo has completed end to end. We still need a controlled comparison before claiming that multiple agents or memory improve performance.",
+    "source": "Source: historical Web/Docker records; project audit dated 24 Nov 2026. Not rerun for this deck."
+  },
+  {
+    "title": "Limitations & Next Steps",
+    "seconds": 35,
+    "script": "Our main contribution is an implemented workflow for delegation, file handoff, human approval, and role-specific memory. The next step is to compare a single agent, multiple agents, and multiple agents with memory under the same budget. We will measure task completion, time, and token use, with repeated runs and a separate test set. End-to-end execution evidence and measurable memory benefits remain open. Thank you, and I welcome your questions.",
+    "source": "Source: course requirements and project evaluation plan; comparison is not yet complete."
+  }
+]

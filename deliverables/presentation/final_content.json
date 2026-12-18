@@ -1,0 +1,153 @@
+[
+  {
+    "title": "EVO-MAS",
+    "seconds": 10,
+    "subtitle": "A Multi-Agent Collaboration System",
+    "lines": [
+      [
+        "Final Project Presentation",
+        24,
+        "15283E"
+      ],
+      [
+        "Zhang Zicheng  |  21320881",
+        21,
+        "15283E"
+      ],
+      [
+        "Tong Yujie  |  21331323",
+        21,
+        "15283E"
+      ],
+      [
+        "Method  /  Mid-test  /  In-class test  /  Reflection",
+        18,
+        "1A5AA9"
+      ]
+    ],
+    "y0": 270,
+    "gap": 58,
+    "source": "Source: project implementation; 5-minute format per instructor update.",
+    "script": "This is EVO-MAS, a multi-agent collaboration system. I will go straight to our method, the mid-test results, the in-class test setup, and what we learned."
+  },
+  {
+    "title": "Method — System Design",
+    "seconds": 60,
+    "blocks": [
+      [
+        "ENTRY",
+        "Web UI or CLI  >  private queue  >  worker  >  one session per job",
+        130
+      ],
+      [
+        "AGENTS",
+        "Coordinator delegates; roles run in sequence and share one budget",
+        228
+      ],
+      [
+        "HOST",
+        "Per-role tool permissions; python and git need human approval",
+        326
+      ]
+    ],
+    "tail": "Same HKGAI model for all roles; differences are prompts, context and tool permissions.",
+    "source": "Source: CollaborationSession and Web/worker design.",
+    "script": "Our system has three layers. Tasks enter through a web UI or CLI, go into a queue and worker, and create one collaboration session. Inside, a coordinator delegates to a coder who writes files, a reviewer who checks them independently, and a researcher who can retrieve information. All roles use the same HKGAI model; what differs is their prompt, context and tool permissions. Within one session roles run in sequence and share a budget, which keeps the collaboration trace easy to read: we can see who produced each file and who reviewed it."
+  },
+  {
+    "title": "Method — Collaboration",
+    "seconds": 60,
+    "blocks": [
+      [
+        "File handoff",
+        "finish.artifact/files -> host mapping -> delegate.files (real paths)",
+        133
+      ],
+      [
+        "Human approval",
+        "One action, bound to an exact input snapshot; reused or expired rejected",
+        239
+      ],
+      [
+        "Role memory",
+        "Separate JSON stores per role; retrieval needs a shared memory root",
+        345
+      ]
+    ],
+    "tail": "Review comments and test execution are recorded as different evidence.",
+    "source": "Source: artifact mapping, approval binding and role memory.",
+    "script": "Three mechanisms make the collaboration verifiable. First, files are handed over explicitly: a role submits an artifact and files, the host maps them to real paths, and the next role receives those mapped paths instead of guessing a directory. Second, sensitive actions require human approval tied to an exact input snapshot and valid for one action only. Third, each role keeps its own JSON memory with keyword retrieval, which is stored experience rather than model training. We also keep review comments separate from real test execution, so a convincing review is never reported as a program that actually ran."
+  },
+  {
+    "title": "Mid-test Results",
+    "seconds": 60,
+    "blocks": [
+      [
+        "Coverage",
+        "Software / newsroom / fund  ×  2 tasks  =  6 runs, 4 roles each",
+        126
+      ],
+      [
+        "Outcome",
+        "6/6 completed  |  4/4 roles every run  |  0 errors  |  single pass",
+        219
+      ],
+      [
+        "Cost",
+        "111 calls  |  611,579 tokens  |  443 s total  |  ~74 s per run",
+        312
+      ]
+    ],
+    "tail": "Strongest case: the fact-checker refused an unsupported claim as NOT PUBLISHABLE.",
+    "source": "Source: real live HKGAI runs, 24 Nov 2026; development, single pass, no checks.",
+    "script": "We ran all three mid-test scenarios — software team, newsroom and securities fund — each with two tasks and four roles. All six runs completed with every role submitting files and no runtime error, using one hundred eleven calls, about six hundred thousand tokens and roughly seven minutes in total. A result I want to highlight: in the newsroom fact-check task, the reviewer refused to confirm the claim about AI detectors because there were no real sources, and marked it not publishable. That is independent review working as intended. Honest limits: these are single development runs with no automatic checks and no web access, so completion is not a correctness grade."
+  },
+  {
+    "title": "In-class Test Results",
+    "seconds": 60,
+    "blocks": [
+      [
+        "Setup",
+        "Task link shared 3 slots early; agents set up and run in advance",
+        126
+      ],
+      [
+        "During talk",
+        "Show recorded outputs, not a live model run on stage",
+        219
+      ],
+      [
+        "Evidence",
+        "Role files  |  handoff mapping  |  status, budget and checks",
+        312
+      ]
+    ],
+    "tail": "Same format as the mid-test; no web search needed; HKGAI or DeepSeek backend.",
+    "source": "Source: instructor presentation instructions; this page is a planned demo layout.",
+    "script": "For the in-class test, the task link is shared three presentation slots ahead, so we prepare the agents and run them before our turn. During the talk we only show the results: the files each role submitted, the handoff mapping, and the status, budget and check fields. The data format is similar to the mid-test and does not require web search, so we can use either the HKGAI or DeepSeek backend. This page describes the result layout we will use; it is not a claim about an in-class task that has not been given to us yet."
+  },
+  {
+    "title": "Reflection",
+    "seconds": 60,
+    "blocks": [
+      [
+        "Worked",
+        "Explicit handoff + independent review\n6/6 runs completed, 0 runtime errors\nReviewer refused an unsupported claim",
+        126
+      ],
+      [
+        "Did not",
+        "Turn limit when one role wrote in many chunks\nTask 2 blocked by reusing a finished session\nNo automatic checks, so no correctness score",
+        219
+      ],
+      [
+        "Learned",
+        "Write each file in one pass\nNew session + bounded excerpt for follow-ups\nKeep candidate, smoke and execution evidence apart",
+        312
+      ]
+    ],
+    "tail": "Next: repeated same-budget runs and a real comparison of single vs multi-agent.",
+    "source": "Source: these mid-test runs and project audit; comparison not yet complete.",
+    "script": "What worked: explicit handoff and independent review held across all six runs, and reviewers found real gaps — including refusing an unsupported claim. What did not: an early run hit the turn limit because one role wrote a file in many small steps, and follow-up tasks initially failed when we reused a finished session. We learned to write each file in one pass, to start a new session with a bounded text excerpt for follow-ups, and to keep candidate, smoke and execution evidence separate. Next we will repeat runs under the same budget and compare single agent, multi-agent and memory. Thank you."
+  }
+]

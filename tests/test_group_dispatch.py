@@ -2,8 +2,9 @@ import json
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
-from mas.llm import Budget
 from test_platform import call, finish, responses, session, verified, write
+
+from mas.llm import Budget
 
 
 def actors(s):

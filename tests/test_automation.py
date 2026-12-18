@@ -3,6 +3,7 @@ import json
 import os
 
 import pytest
+
 from mas.automation import MAX_JOBS, AutomationStore, QueueError, strict_json
 
 

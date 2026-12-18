@@ -465,7 +465,8 @@ let rejectPost = false;
 const state = {jobs: [], automations: [], mode: 'offline_demo', csrf_token: 'offline-token',
   capabilities: {roles: ['coordinator', 'researcher', 'coder', 'reviewer']}};
 const context = {document: {getElementById: $, createElement: tag => new Element(tag)},
-  AbortController, URLSearchParams, setTimeout: () => 1, clearTimeout() {}, setInterval() {},
+  AbortController, URLSearchParams, TextEncoder, Blob, URL, setTimeout: () => 1,
+  clearTimeout() {}, setInterval() {},
   fetch: async (path, options) => {
     if (options.method === 'POST') {
       posts.push({path, body: JSON.parse(options.body), headers: options.headers});
@@ -706,6 +707,123 @@ def test_inbox_checks_state_around_pump(monkeypatch, stage, outcome):
     assert result == ("synthetic answer" if outcome == "answered" else None)
     assert calls == ([] if stage == "before" else ["pump"])
     assert waits == ([0.05] if stage == "wake" else [])
+    assert changes == [True, False]
+    assert inbox.items == {}
+
+
+@pytest.mark.parametrize("timeout", [float("inf"), float("-inf"), float("nan"),
+                                     True, False, None, "10", [], {}, 10 ** 400])
+def test_inbox_rejects_invalid_timeout_before_publication(monkeypatch, timeout):
+    inbox = HumanInbox()
+    calls = []
+
+    def unexpected_identity():
+        pytest.fail("invalid timeout must be rejected before allocating an ID")
+
+    monkeypatch.setattr(web, "uuid4", unexpected_identity)
+    with pytest.raises(QueueError, match="^INVALID_HUMAN_TIMEOUT$"):
+        inbox.ask("human", "synthetic", {}, timeout,
+                  pump=lambda: calls.append("pump"), changed=calls.append)
+    assert calls == []
+    assert inbox.items == {}
+
+
+@pytest.mark.parametrize("timeout", [0, -1, 0.0, -0.5])
+def test_inbox_nonpositive_finite_timeout_expires_without_pump(monkeypatch, timeout):
+    inbox = HumanInbox()
+    calls = []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: 100.0))
+    assert inbox.ask("human", "synthetic", {}, timeout,
+                     pump=lambda: calls.append("pump"), changed=calls.append) is None
+    assert calls == [True, False]
+    assert inbox.items == {}
+
+
+@pytest.mark.parametrize("timeout", [1, 0.25, 1e308])
+def test_inbox_positive_finite_timeout_accepts_answer(monkeypatch, timeout):
+    inbox = HumanInbox()
+    changes = []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: 100.0))
+
+    def changed(waiting):
+        changes.append(waiting)
+        if waiting:
+            inbox.answer(next(iter(inbox.items)), "synthetic answer")
+
+    assert inbox.ask("human", "synthetic", {}, timeout,
+                     pump=lambda: pytest.fail("answer already available"), changed=changed) == "synthetic answer"
+    assert changes == [True, False]
+    assert inbox.items == {}
+
+
+def test_inbox_rejects_nonfinite_deadline_before_publication(monkeypatch):
+    inbox = HumanInbox()
+    calls = []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: 1e308))
+    monkeypatch.setattr(web, "uuid4", lambda: pytest.fail("overflow must precede ID allocation"))
+    with pytest.raises(QueueError, match="^INVALID_HUMAN_TIMEOUT$"):
+        inbox.ask("human", "synthetic", {}, 1e308,
+                  pump=lambda: calls.append("pump"), changed=calls.append)
+    assert calls == []
+    assert inbox.items == {}
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_inbox_spurious_wakes_recheck_deadline(monkeypatch, answered):
+    inbox = HumanInbox()
+    now = [100.0]
+    pumps, waits, changes = [], [], []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def wait(timeout):
+        waits.append(timeout)
+        assert len(waits) <= 3, "deadline must stop repeated spurious wakeups"
+        if len(waits) == 3 and answered:
+            inbox.answer(next(iter(inbox.items)), "synthetic answer")
+        now[0] += 1.0
+
+    monkeypatch.setattr(inbox.condition, "wait", wait)
+    assert inbox.ask("human", "synthetic", {}, 3,
+                     pump=lambda: pumps.append(True), changed=changes.append) is None
+    assert waits == [0.05] * 3
+    assert pumps == [True] * 3
+    assert changes == [True, False]
+    assert inbox.items == {}
+
+
+@pytest.mark.parametrize("answered", [False, True])
+def test_inbox_lock_acquisition_crosses_deadline(monkeypatch, answered):
+    inbox = HumanInbox()
+    now = [100.0]
+    changes = []
+    monkeypatch.setattr(web, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    condition = inbox.condition
+
+    class DelayedCondition:
+        entries = 0
+
+        def __enter__(self):
+            condition.__enter__()
+            self.entries += 1
+            if self.entries == 2:
+                # Time passes while acquiring the lock after the outer guard.
+                now[0] = 110.0
+            return self
+
+        def __exit__(self, *args):
+            return condition.__exit__(*args)
+
+    inbox.condition = DelayedCondition()
+
+    def changed(waiting):
+        changes.append(waiting)
+        if waiting and answered:
+            with condition:
+                next(iter(inbox.items.values()))["answer"] = "synthetic answer"
+
+    assert inbox.ask("human", "synthetic", {}, 10,
+                     pump=lambda: pytest.fail("expired lock acquisition must not pump"),
+                     changed=changed) is None
     assert changes == [True, False]
     assert inbox.items == {}
 
@@ -1229,6 +1347,39 @@ def test_followup_context_pure_memory_termination_bound(monkeypatch, role_count,
     assert result["untrusted"] is True
     assert all(content.startswith(item["text"]) for item in result["artifacts"])
     assert all(item["path"] in names for item in result["artifacts"])
+
+
+@pytest.mark.parametrize("metadata_size", [6000, 6001])
+@pytest.mark.parametrize("goal", ["", "\x01" * 1000])
+def test_followup_context_metadata_limit_terminates(monkeypatch, metadata_size, goal):
+    # Model future metadata growth without broadening public recipient validation.
+    skeleton = {
+        "untrusted": True, "source_goal": {"text": "", "truncated": bool(goal)},
+        "artifacts": [], "no_submission": [""], "omitted_files": 0,
+        "unavailable_files": 0, "notice": "无历史产物文本",
+    }
+    role = "r" * (metadata_size - len(json.dumps(skeleton, ensure_ascii=False)))
+    projection = SimpleNamespace(jobs={"source": SimpleNamespace(submissions={})})
+    original_dumps = json.dumps
+    calls = []
+    budget = len(goal).bit_length() + 1
+
+    def measured_dumps(context, **kwargs):
+        calls.append(len(context["source_goal"]["text"]))
+        assert len(calls) <= budget, "Projection did not terminate after exhausting text"
+        return original_dumps(context, **kwargs)
+
+    monkeypatch.setattr(web.json, "dumps", measured_dumps)
+    if metadata_size > 6000:
+        with pytest.raises(QueueError, match="^FOLLOWUP_CONTEXT_TOO_LARGE$"):
+            WebApplication._followup_context(
+                projection, {"id": "source", "goal": goal}, [role])
+    else:
+        encoded = WebApplication._followup_context(
+            projection, {"id": "source", "goal": goal}, [role])
+        assert len(encoded) == 6000
+        assert json.loads(encoded)["source_goal"]["text"] == ""
+    assert len(calls) == budget and calls[-1] == 0
 
 
 def test_followup_context_empty_text_metadata_envelope():

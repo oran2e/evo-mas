@@ -1,5 +1,6 @@
 """Offline integration and regression tests for the benchmark contract."""
 import json
+
 import pytest
 
 from bench.metrics import aggregate, percentile

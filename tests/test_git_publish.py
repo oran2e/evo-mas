@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
 from mas.git_publish import ApprovedGitPublisher
 
 REMOTE = "https://github.com/example/testing.git"
@@ -74,7 +75,7 @@ def test_approval_error_is_private(workspace, git_stub):
     "https://github.com:443/a/b.git", "https://github.com.evil/a/b.git",
     "https://github.com/a/../b.git", "https://github.com/a/%62.git",
     "https://github.com/a/b.git\n", "ssh://git@github.com/a/b.git",
-    "git@github.com:a/b.git", "ext::helper", "/tmp/local.git", "file:///tmp/local.git",
+    "git@github.com:a/b.git", "ext::helper", "/tmp/local.git", "file:///tmp/local.git",  # robustness-purpose: R8 rejected-input git-remote-local-rejected
 ])
 def test_remote_allowlist(workspace, git_stub, remote, monkeypatch):
     approve = Mock()

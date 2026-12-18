@@ -1,0 +1,100 @@
+{
+  "task1": {
+    "root": "/Users/zicheng/WorkBuddy/2026-11-19-13-46-17/outputs/mid-test-2026/live-run/scenario3_securities-t1-1795532362",
+    "status": "completed",
+    "passed": false,
+    "verification": "unverified",
+    "calls": 18,
+    "tokens": 87483,
+    "elapsed_s": 76.323193167,
+    "error": null,
+    "subtask_candidate_count": 4,
+    "artifacts": [
+      {
+        "agent": "coder",
+        "file": "investment_proposal.md",
+        "bytes": 2492
+      },
+      {
+        "agent": "coordinator",
+        "file": "final.md",
+        "bytes": 2770
+      },
+      {
+        "agent": "researcher",
+        "file": "client_intro.md",
+        "bytes": 2437
+      },
+      {
+        "agent": "researcher",
+        "file": "investment_proposal.md",
+        "bytes": 2492
+      },
+      {
+        "agent": "researcher",
+        "file": "risk_review.md",
+        "bytes": 3189
+      },
+      {
+        "agent": "reviewer",
+        "file": "investment_proposal.md",
+        "bytes": 2492
+      },
+      {
+        "agent": "reviewer",
+        "file": "risk_review.md",
+        "bytes": 3189
+      }
+    ]
+  },
+  "task2": {
+    "root": "/Users/zicheng/WorkBuddy/2026-11-19-13-46-17/outputs/mid-test-2026/live-run/scenario3_securities-t2-1795532439",
+    "status": "completed",
+    "passed": false,
+    "verification": "unverified",
+    "calls": 20,
+    "tokens": 134964,
+    "elapsed_s": 82.00661725000009,
+    "error": null,
+    "subtask_candidate_count": 4,
+    "artifacts": [
+      {
+        "agent": "coder",
+        "file": "semiconductor_slides.md",
+        "bytes": 2784
+      },
+      {
+        "agent": "coordinator",
+        "file": "final_v2.md",
+        "bytes": 2574
+      },
+      {
+        "agent": "researcher",
+        "file": "semiconductor_risk.md",
+        "bytes": 3384
+      },
+      {
+        "agent": "researcher",
+        "file": "semiconductor_slides.md",
+        "bytes": 2784
+      },
+      {
+        "agent": "researcher",
+        "file": "semiconductor_summary.md",
+        "bytes": 2749
+      },
+      {
+        "agent": "reviewer",
+        "file": "semiconductor_risk.md",
+        "bytes": 3384
+      },
+      {
+        "agent": "reviewer",
+        "file": "semiconductor_slides.md",
+        "bytes": 2784
+      }
+    ],
+    "context": "bounded text excerpt from task1 (new session = platform followup boundary)"
+  },
+  "wall_s": 158.37
+}

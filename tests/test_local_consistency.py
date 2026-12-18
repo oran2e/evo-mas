@@ -1,13 +1,13 @@
 """D43: synthetic bundles only; byte consistency is never trusted origin."""
-from contextlib import contextmanager
 import errno
 import hashlib
 import importlib.util
 import json
 import os
-from pathlib import Path
 import subprocess
 import sys
+from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 

@@ -13,8 +13,13 @@ import pytest
 
 from bench import splits, stats
 from bench.runner import read_task_object, run
-from bench.splits import (SplitError, build_manifest, manifest_digest, split_ids,
-                          validate_manifest)
+from bench.splits import (
+    SplitError,
+    build_manifest,
+    manifest_digest,
+    split_ids,
+    validate_manifest,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 DEV_TASKS = ROOT / "bench" / "tasks" / "development"

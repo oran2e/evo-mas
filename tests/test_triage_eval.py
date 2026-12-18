@@ -8,9 +8,11 @@ import stat
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
+
 from bench import triage_eval as te
 from mas.llm import Budget, FakeLLM, Reply, ToolCall
 from mas.memory.store import MemoryStore
@@ -242,14 +244,21 @@ def test_only_exact_final_submission_passes(tmp_path, replies):
     assert te.aggregate([row])["completion_rate"] == 0
 
 
-@pytest.mark.parametrize("path", ["../result.md", "/tmp/result.md", "a/result.md", "a\\result.md",
+@pytest.mark.parametrize("path", ["../result.md", "/tmp/result.md", "a/result.md", "a\\result.md",  # robustness-purpose: R8 rejected-input markdown-absolute-path-rejected
                                    ".env", "secret.md", "result.py", "result.txt", "result.MD"])
-def test_markdown_tools_reject_unsafe_paths(tmp_path, path):
+def test_markdown_tools_reject_unsafe_paths(tmp_path, path, monkeypatch):
     session = bare_session(tmp_path)
     tools = te.MarkdownTools(session.workspaces["coder"])
-    assert not tools.dispatch("fs_write", {"path": path, "content": UNIT_JSON})["ok"]
-    assert not tools.dispatch("fs_read", {"path": path})["ok"]
-    assert not tools.dispatch("python_run", {"path": "result.md"})["ok"]
+    parent_dispatch = Mock(side_effect=AssertionError("unexpected parent dispatch"))
+    with monkeypatch.context() as patch:
+        patch.setattr("mas.platform_tools.WorkspaceTools.dispatch", parent_dispatch)
+        for name in ("fs_write", "fs_read"):
+            assert tools.dispatch(name, {"path": path, "content": UNIT_JSON}) == {
+                "ok": False, "stdout": "", "stderr": "INVALID_PATH"}
+        assert tools.dispatch("python_run", {"path": "result.md"}) == {
+            "ok": False, "stdout": "", "stderr": "TOOL_NOT_ALLOWED"}
+    parent_dispatch.assert_not_called()
+    # fs_list delegates to WorkspaceTools, whose own validator rejects traversal.
     assert not tools.dispatch("fs_list", {"path": ".."})["ok"]
 
 

@@ -2,6 +2,7 @@ import json
 from uuid import uuid4
 
 import pytest
+
 from mas.chat import main
 from mas.llm import Budget, FakeLLM, Reply, ToolCall
 from mas.memory.store import MemoryStore

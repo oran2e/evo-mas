@@ -10,6 +10,8 @@
 
 建议项目定位：**面向可验证任务交付的多 Agent 协作平台，强调可追溯交接、宿主独立验收与受控执行，并以记忆对照实验检验经验复用。** “Evolutionary”目前对应记忆机制与研究目标，不应表述为已证明系统越用越强。
 
+2026-11-25 补充：通用平台已具备可现场演示的 `showcase` 模式（真实调度/文件/审批/验收 + 模拟模型与外部工具），证据与边界见 7.3。它是演示手段，不是题面 2.3 工具链的真实验收，也不改变“记忆收益、官方集、团队贡献”三项的未完成判定。
+
 ## 2. 逐项对照教师题面
 
 | 教师要求 | 当前实现及源码 | 已有证据与限制 | 判定 |
@@ -120,3 +122,13 @@
 - 真实 Chromium：8873 页面可达并显示 LIVE；指南打开/Escape 关闭、模板角色/checks、任务/automation 草稿切换通过。390 与 1440 CSS 像素视口没有整页横向溢出；390 窗口对话框边界在视口内。未提交表单，任务数保持 3。
 - 已截取桌面与窄屏图片；图像读取未返回可视内容，因此不宣称完成逐像素视觉审阅、真机或完整无障碍验收。浏览器已关闭，原有工作台服务保留。
 - 本轮没有新跑 HKGAI 协作任务、Docker 或 Git 发布；主 Demo 脚本仍需真实彩排。代码尚未提交、推送、合并，本轮没有核验当前 HEAD 的远端 CI。
+
+### 7.3 通用演示模式（showcase，2026-11-25）
+
+本节替代第 6 节对“主 Demo 尚无执行结论”的描述，仅覆盖通用平台演示，不改变第 2 节的课程判定。
+
+- 新增独立 `showcase` 模式（`mas/showcase.py`），保留既有 `offline_demo` 与 `live`。真实执行的仍是宿主机制：调度与角色串行、共享预算、文件读写与显式交接、人工澄清、逐次工具审批、宿主 smoke 验收、角色记忆存取；模拟的只有模型回复、`web_search`、`python_run` 与 `git_publish` 的返回。`/api/state` 返回 `mode=showcase` 与 5 个场景（full / acceptance_failure / permission / budget / automation）。
+- 测试：`tests/test_showcase.py` **9 passed**。覆盖完整主线（1 次人工澄清 + 3 次 python 审批 + 1 次 git 审批，python 结果为“失败→通过→通过”）、python 与 git 两种审批拒绝后最终文件写 `DEMO_BLOCKED` 且验收不通过、验收失败、权限拦截（`TOOL_NOT_ALLOWED`）、预算耗尽（第 3 次调用即 `BUDGET_EXCEEDED`）、自动化与共享记忆命中、以及拒绝与在线后端混用（`INVALID_SHOWCASE_CONFIG`）。
+- 全量回归：**2407 passed、4 skipped**（4 项为需显式启用的真实 Docker 测试）。修复了两处本次引入的回归：`WebApplication` 增加类级 `showcase=False` 默认，供以 `__new__` 构造的测试替身使用；前端 DOM 沙箱补 `TextEncoder`/`Blob`/`URL` 以对齐浏览器 API。过程中有一次并发运行时出现 36 项与执行顺序相关的失败，单文件复跑与随后两次全量运行均通过。
+- 实际运行证据：`runs/web-showcase-20261125` 下主线 job 为 `completed`、`verification=verified`、`scope=smoke`、25 calls、271,309 tokens、71 s；随后 followup 为 `unverified`（新 session、无 checks）。浏览器上实际操作过需求澄清、运行中消息、四次审批与完成态；截图见 `outputs/showcase-approval-20261125.png`、`outputs/showcase-completed-20261125.png`。
+- 边界：showcase 不调用真实模型、真实检索、脚本执行或 Git 推送，因此不能作为题面 2.3 工具链的真实验收证据；`verified` 仅表示字面子串 smoke 通过。工作台界面为中文，不适合直接嵌入全英文汇报稿。

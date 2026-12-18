@@ -1,0 +1,44 @@
+EVO-MAS | DEMO SCRIPT ONLY  (slides script is a separate file)
+Budget 2 min 00 s: 2:30 - 4:30. Two HTML windows, 60 s each plus 10 s of glue.
+
+PREP (before you start)
+  Window A  http://127.0.0.1:8874        workbench, showcase mode, 0 jobs
+  Window B  task10-replay.html           the in-class run, static
+  Both open, tab order A then B. Do not click anything during the slides.
+
+OPENING LINE - says what is fake and what is not, once, and never again
+"The model, the search, the tests and the git call you are about to see are scripted. Everything the host does around them - queue, files, approvals, budget, verification - is actually running."
+
+WINDOW A - the workbench  (2:30 - 3:30, 60 s)
+[Scenario: full -> load demo task -> create]
+One goal, four roles, two checks.
+[Answer the clarification card]
+Before writing anything, the coordinator stops and asks. The agent does not guess - that is a hard stop in the host, not a polite prompt.
+[Approve the first python request]
+Sensitive actions wait for approval, bound to this exact script. The first run fails - that is deliberate, so you can see the repair.
+[Approve the second python request]
+It rewrites, asks again, and passes.
+[Approve reviewer, then git]
+The reviewer re-runs the test on its own, then the coordinator asks to publish.
+[Open final.md]
+The host checks the final file for the marker and marks it verified - scope smoke. If I had typed no anywhere, this file would say blocked. A model saying done never counts as done here.
+
+GLUE  (3:30 - 3:35)
+That was the mechanism with scripted content. Here is the same mechanism on a real task.
+
+WINDOW B - the in-class run  (3:35 - 4:20, 45 s)
+[Switch to task10-replay.html]
+Task 10, campus clinic costs, four newsroom roles. Run today, recorded as it happened: twenty calls, 108 seconds, 102 thousand tokens.
+[Point to the run order strip]
+Chief editor, reporter, editor, fact checker - each wrote one file, and the handoff paths are the host's, not the model's.
+[Point to the fact-check table]
+Now the reason the fourth role exists. The mock FAQ says visiting is free. The mock fee list charges sixty dollars. The fact-checker marked the FAQ claim as a quote but contradicted - and refused to resolve it. That is the behaviour we wanted to test.
+[Point to the footer]
+And the honesty line: the smoke checks only confirmed two files contain the word MOCK. They never graded the writing.
+
+CLOSE  (4:20 - 4:30)
+Both windows stay open for questions.
+
+IF IT BREAKS
+Window A stalls: skip to Window B after 20 seconds, say "the workbench is rebuilding; the run I want to show is the recorded one anyway", and finish inside 4:30.
+Window B fails to load: stay on Window A, open final.md and read the DEMO_READY line, then go to slide 6 early.

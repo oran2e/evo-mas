@@ -1,0 +1,25 @@
+EVO-MAS | SLIDES SCRIPT ONLY  (demo script is a separate file)
+Budget 2 min 30 s: 0:00 - 2:30, then hand over to the demo.
+
+Opening rule: say "mock build" in the first sentence, then stop qualifying. Every later claim must stay inside that line.
+
+SLIDE 1  0:00 - 0:15   (~35 words)
+This is EVO-MAS: four roles, one session. Two and a half minutes on design and numbers, then a three-minute demo. The demo is a mock build - scripted model, real host - and I will point out the line as I go.
+
+SLIDE 2  0:15 - 0:50   (~80 words)
+Three layers. A task enters from the web UI or CLI, goes into a private queue, and one worker opens one session. Inside, the coordinator delegates to a coder who writes files, a reviewer who checks them independently, and a researcher who can retrieve information. Same model for all four; what differs is prompt, context and tool allowlist - and the host enforces that allowlist. Roles run one at a time and share one budget.
+
+SLIDE 3  0:50 - 1:20   (~70 words)
+Follow the picture. Files move down the arrows: a role submits an artifact, the host copies it to a real hashed path, the next role receives that path instead of guessing a folder. Two steps are dashed gold - running the test, accepting the review - they stop until a human approves. On the right, each role keeps its own memory; nothing is shared unless we point them at the same store.
+
+SLIDE 4  1:20 - 1:55   (~80 words)
+Six runs, three scenarios, four roles each. All six completed, no runtime error: 111 calls, 612 thousand tokens, 443 seconds. Cost follows output length, not the number of rounds. The line to keep: in the fact-check task the reviewer refused to clear the claim - thirteen of thirteen unverified - and wrote "not publishable as-is". Missing evidence, not negative evidence.
+
+SLIDE 5  1:55 - 2:25   (~70 words)
+Then the in-class task: campus clinic costs, four newsroom roles, mock fee list only, no web, no code. One hundred and eight seconds, twenty calls, and it produced the briefing, the fee table, the social post and the fact-check. The catch: the mock FAQ says visiting is free, the mock fee list charges sixty dollars, and the fact-checker flagged the contradiction instead of picking one.
+
+HANDOVER  2:25 - 2:30
+I will show you both - the running workbench, then that in-class run.
+
+SLIDE 6  4:30 - 5:00   (~70 words, after the demo)
+What held in every run is the part that is fully real: explicit handoff, and a reviewer that is allowed to say no. What did not: chunked writes hit the turn limit, and reusing a finished session produced nothing. We fixed both. Next is the same-budget comparison against a single agent. Thank you.

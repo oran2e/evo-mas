@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread, current_thread
 
 import pytest
+
 from mas.memory.store import (
     MAX_FILE_BYTES,
     MAX_GOAL_LENGTH,

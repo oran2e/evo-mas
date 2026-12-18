@@ -1,0 +1,144 @@
+EVO-MAS — MASTER RUNBOOK (5 min total)
+One file, in the order you will actually do it: slides -> demo A -> demo B -> close.
+
+==========================================================
+0. PRE-FLIGHT (T-5 min, no talking)
+==========================================================
+[ ] Window A   http://127.0.0.1:8874        mode badge must read "showcase", 0 jobs
+[ ] Window B   http://127.0.0.1:8876        mode "live", 1 completed job = Task 10
+[ ] Window C   task10-replay.html (file)    opened once so it caches, then leave on tab 3
+[ ] Slides     EVO-MAS_Final_5min.pptx, on slide 1, presenter notes off
+[ ] Clock      start it. The 2:25 mark is your hard switch to demo.
+
+If any window fails: keep going with the others. C is static and cannot fail.
+
+==========================================================
+1. TIMELINE (total 5:00)
+==========================================================
+0:00-0:15  S1  cover, say "mock build" once
+0:15-0:50  S2  three layers
+0:50-1:20  S3  swimlane: arrows, gold dashes, memory column
+1:20-1:55  S4  mid-test numbers + NOT PUBLISHABLE
+1:55-2:25  S5  in-class Task 10 + the contradiction
+2:25-2:30  handover
+2:30-3:30  DEMO A  workbench, six clicks
+3:30-3:35  glue
+3:35-4:20  DEMO B  task10 replay, three pointers
+4:20-4:30  buffer / questions on screen
+4:30-5:00  S6  what held, what did not, next
+
+==========================================================
+2. SLIDES  (2:30)
+==========================================================
+S1  0:00-0:15
+This is EVO-MAS: four roles, one session. Two and a half minutes on design and numbers, then a two-minute demo. The demo is a mock build - scripted model, real host - and I will point out the line as I go.
+
+S2  0:15-0:50
+Three layers. A task enters from the web UI or CLI, goes into a private queue, and one worker opens one session. Inside, the coordinator delegates to a coder who writes files, a reviewer who checks them independently, and a researcher who can retrieve information. Same model for all four; what differs is prompt, context and tool allowlist - and the host enforces that allowlist. Roles run one at a time and share one budget.
+
+S3  0:50-1:20
+Follow the picture. Files move down the arrows: a role submits an artifact, the host copies it to a real hashed path, the next role receives that path instead of guessing a folder. Two steps are dashed gold - running the test, accepting the review - they stop until a human approves. On the right, each role keeps its own memory; nothing is shared unless we point them at the same store.
+
+S4  1:20-1:55   [TEST 1 - mid-test]
+Six runs, three scenarios, four roles each. All six completed, no runtime error: 111 calls, 612 thousand tokens, 443 seconds. Cost follows output length, not the number of rounds. The line to keep: in the fact-check task the reviewer refused to clear the claim - thirteen of thirteen unverified - and wrote "not publishable as-is". Missing evidence, not negative evidence.
+
+S5  1:55-2:25   [TEST 2 - in-class]
+Then the in-class task: campus clinic costs, four newsroom roles, mock fee list only, no web, no code. One hundred and eight seconds, twenty calls, and it produced the briefing, the fee table, the social post and the fact-check. The catch: the mock FAQ says visiting is free, the mock fee list charges sixty dollars, and the fact-checker flagged the contradiction instead of picking one.
+
+HANDOVER  2:25-2:30
+I will show you both - the running workbench, then that in-class run.
+
+==========================================================
+3. DEMO A — WORKBENCH  (2:30-3:30, window A, 60 s)
+==========================================================
+[Switch to window A. Do not resize anything.]
+The model, the search, the tests and the git call you are about to see are scripted. Everything the host does around them - queue, files, approvals, budget, verification - is actually running.
+
+[Scenario: full -> "load demo task" -> "create task"]
+One goal, four roles, two checks.
+
+[Answer the clarification card]
+Before writing anything, the coordinator stops and asks. The agent does not guess - that is a hard stop in the host, not a polite prompt.
+
+[Approve python #1]
+Sensitive actions wait for approval, bound to this exact script. The first run fails - deliberate, so you can see the repair.
+
+[Approve python #2]
+It rewrites, asks again, and passes.
+
+[Approve reviewer, then git]
+The reviewer re-runs the test on its own, then the coordinator asks to publish.
+
+[Open final.md in the artifact panel]
+The host checks this file for the marker and marks it verified - scope smoke. If I had typed no anywhere, it would read blocked. A model saying done never counts as done here.
+
+==========================================================
+4. GLUE  (3:30-3:35)
+==========================================================
+That was the mechanism with scripted content. Same mechanism, real task, next window.
+
+==========================================================
+5. DEMO B — IN-CLASS RUN  (3:35-4:20, window B or C, 45 s)
+==========================================================
+[Use window B (live, same job) if you want to click; use window C (static) if you want zero risk.]
+
+[Point at the job row / run order strip]
+Task 10, campus clinic costs, four newsroom roles. Run today, recorded as it ran: twenty calls, one hundred and eight seconds, one hundred and two thousand tokens.
+
+[Point at the fact-check table]
+Now the reason the fourth role exists. The mock FAQ says visiting is free. The mock fee list charges sixty dollars. The fact-checker marked the FAQ line as a quote but contradicted, and refused to resolve it. That is the behaviour we wanted to test.
+
+[Point at the footer / source line]
+And the honesty line: the smoke checks only confirmed two files contain the word MOCK. They never graded the writing.
+
+==========================================================
+6. SLIDES S6  (4:30-5:00)
+==========================================================
+What held in every run is the part that is fully real: explicit handoff, and a reviewer that is allowed to say no. What did not: chunked writes hit the turn limit, and reusing a finished session produced nothing. We fixed both. Next is the same-budget comparison against a single agent. Thank you.
+
+==========================================================
+7. OPTIONAL — IF YOU GET 8-10 MINUTES
+==========================================================
+Add these three, in this order, after DEMO A:
+
+(a) REFUSAL, 40 s. Re-run scenario "full", type "no" at the first python approval.
+    Say: "Now the same run, refused. Watch the final file." -> it reads DEMO_BLOCKED and verification fails.
+    Point: a refusal is recorded, not smoothed over.
+
+(b) AUTOMATION, 40 s. New automation -> stays paused -> "run once" -> an independent job appears with the saved checks.
+    Say: "Pause only stops future ticks; a manual run still fires."
+
+(c) FOLLOW-UP, 30 s. Back on the finished job -> "create follow-up".
+    Say: "New id, new budget, no inherited checks - and the old record stays untouched."
+
+Skip "permission" scenario: its coder step returns UNSAFE_PATH and looks like a bug.
+
+==========================================================
+8. ANSWERS IF ASKED
+==========================================================
+Why one model for four roles?
+  The assignment scores orchestration, not model diversity. Roles differ by prompt, context and tool allowlist, and the host enforces the allowlist.
+
+Is any of this real?
+  Two layers. Model, search, python and git returns are scripted strings. Queue, workspaces, handoff mapping, approvals, budget and the final check are the real host.
+
+Was the in-class task graded?
+  No. Smoke checks only confirm two named files exist and contain the literal string MOCK. They do not grade the writing.
+
+What does verified mean?
+  A case-sensitive substring match inside a file a named role actually submitted. Scope is smoke, not semantics.
+
+Why 6/6 completed but passed=false earlier?
+  Those runs had no checks configured, so the result is candidate-complete, not verified. Completion is not correctness.
+
+What is missing?
+  Official closed set at full scale, a real git push acceptance, and the single-vs-multi-agent comparison. We do not claim those.
+
+==========================================================
+9. FAILURE BRANCHES
+==========================================================
+A stalls at 20 s        -> jump to B, say "the workbench is rebuilding; the recorded run is the one that matters", finish by 4:30.
+B fails to load         -> use C. If C also fails, open final.md from A and read DEMO_READY, then go to S6 early.
+No network at all       -> A still works (scripted model, local host). B needs nothing. Only a fresh live run would fail.
+Approval card missing   -> wait 2 s for the approval event, then refresh; the job record is persisted.
+Running long            -> drop DEMO B, keep DEMO A, close at 4:00 and give the extra time to S6.

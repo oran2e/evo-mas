@@ -2,7 +2,6 @@
 import pytest
 from test_execution_docker import _assert_isolated_network
 
-
 _LO = ("1: lo: <LOOPBACK,UP,LOWER_UP> mtu 65536 qdisc noqueue state UNKNOWN "
        "qlen 1000\\    link/loopback 00:00:00:00:00:00 brd 00:00:00:00:00:00\n")
 _ADDR4 = ("1: lo    inet 127.0.0.1/8 scope host lo\\       "

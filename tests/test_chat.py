@@ -4,6 +4,7 @@ import subprocess
 from uuid import uuid4
 
 import pytest
+
 from mas import chat
 from mas.llm import FakeLLM, Reply, ToolCall
 from mas.platform import CollaborationSession

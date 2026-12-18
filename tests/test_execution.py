@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+
 from mas.approval import (
     Approval,
     ApprovalDenied,

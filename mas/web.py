@@ -42,6 +42,7 @@ from mas.git_publish import ApprovedGitPublisher
 from mas.llm import Budget, BudgetExceeded, Config, FakeLLM, LiveLLM, Reply, ToolCall
 from mas.platform import CollaborationSession
 from mas.platform_tools import ApprovedPythonRunner, PublicWebSearch, WorkspaceTools
+from mas.showcase import SCENARIOS, MockBackends, ShowcaseLLM, scenario_id
 
 MAX_BODY = 65536
 SAFE_RESULT = (
@@ -51,7 +52,7 @@ SAFE_RESULT = (
     "dispatch_count", "pending_dispatch_count", "pending_task_count",
 )
 SAFE_EVENT = frozenset({"actor", "event", "frame", "child", "id", "sender", "recipients",
-                        "recipient", "tool", "ok", "error", "approved", "stage", "verification"})
+                        "recipient", "tool", "ok", "error", "approved", "stage", "verification", "count"})
 
 
 def _demo():
@@ -78,16 +79,28 @@ class HumanInbox:
                     if item["answer"] is None and item["deadline"] > now]
 
     def ask(self, kind, question, details, timeout, *, pump=lambda: None, changed=lambda _: None):
+        if type(timeout) not in (int, float):
+            raise QueueError("INVALID_HUMAN_TIMEOUT")
+        try:
+            finite_timeout = math.isfinite(timeout)
+        except OverflowError:
+            finite_timeout = False
+        if not finite_timeout:
+            raise QueueError("INVALID_HUMAN_TIMEOUT")
+        deadline = time.monotonic() + max(0, timeout)
+        if not math.isfinite(deadline):
+            raise QueueError("INVALID_HUMAN_TIMEOUT")
         identity = uuid4().hex
         item = {"public": {"id": identity, "kind": kind, "question": question, "details": details},
-                "deadline": time.monotonic() + max(0, timeout), "answer": None}
+                "deadline": deadline, "answer": None}
         with self.condition:
             if self.closed:
                 return None
             self.items[identity] = item
         try:
             changed(True)
-            while True:
+            while time.monotonic() < deadline:
+                # Recheck under the lock: acquiring it may cross the deadline.
                 # Observe terminal state before each callback, including after wakeup.
                 # Keep pump outside the lock so replies and close can still proceed.
                 with self.condition:
@@ -103,6 +116,7 @@ class HumanInbox:
                     if item["answer"] is not None:
                         return item["answer"]
                     self.condition.wait(min(remaining, 0.05))
+            return None
         finally:
             with self.condition:
                 self.items.pop(identity, None)
@@ -166,10 +180,16 @@ class _Job:
 
 
 class WebApplication:
+    # Partial rigs build the object with __new__; the default keeps them non-showcase.
+    showcase = False
+
     def __init__(self, root, *, max_jobs=4, seconds=300, max_calls=24, max_tokens=200000,
                  max_turns=12, approval_timeout=120, config=None, memory_root=None,
                  no_memory=False, llm_factory=None, session_factory=CollaborationSession,
-                 docker=None, git=None, clock=time.time):
+                 docker=None, git=None, clock=time.time, showcase=False):
+        if type(showcase) is not bool or (showcase and any(value is not None for value in (config, docker, git, llm_factory))):
+            raise QueueError("INVALID_SHOWCASE_CONFIG")
+        self.showcase = showcase
         if (type(max_jobs) is not int or not 1 <= max_jobs <= 16
                 or type(seconds) not in (int, float) or not math.isfinite(seconds) or not 0 < seconds <= 3600
                 or type(approval_timeout) not in (int, float) or not math.isfinite(approval_timeout)
@@ -192,8 +212,10 @@ class WebApplication:
         self.csrf_token = secrets.token_urlsafe(32)
         self.lock = threading.RLock()
         self.jobs = {}
+        self.restored = {}
         self.stopping = False
         self.running = set()
+        self._restore_finished()
 
     def submit(self, value):
         job_input(value)
@@ -250,6 +272,11 @@ class WebApplication:
     def _finish_job(self, identity, job, result):
         """Called under the application lock; a failed commit has unknown durability."""
         job.result = job.result_snapshot(result)
+        try:  # Survives a restart; never part of the store's atomic commit.
+            (self.root / "jobs" / identity / "result.json").write_text(
+                json.dumps(job.result, ensure_ascii=True), encoding="utf-8")
+        except OSError:
+            pass
         try:
             self.store.status(identity, "completed" if result["status"] == "completed" else "failed")
         except Exception:  # noqa: BLE001 — A write may have applied before raising; never retry or expose it.
@@ -260,7 +287,8 @@ class WebApplication:
     def _work(self, record, job):
         identity = record["id"]
         session = None
-        budget = Budget(self.max_calls, self.max_tokens, self.seconds)
+        budget_case = self.showcase and scenario_id(record["goal"]) == "budget"
+        budget = Budget(min(3, self.max_calls) if budget_case else self.max_calls, self.max_tokens, self.seconds)
         checks = copy.deepcopy(record["checks"])
         requirements = ("附加交付要求（与任务目标一并满足）：各指定角色在自己的工作区生成以下文件，"
                         "文件包含列出的原样词串，并通过 finish.artifact 或 finish.files 明确提交。\n"
@@ -321,7 +349,8 @@ class WebApplication:
                     frame = next(frame for frame in session.frames if frame.id == event["frame"])
                     if frame.completed:
                         job.submissions[frame.agent] = copy.deepcopy(frame.candidate)
-                job.events.append({k: copy.deepcopy(v) for k, v in event.items() if k in SAFE_EVENT})
+                public = {k: copy.deepcopy(v) for k, v in event.items() if k in SAFE_EVENT}
+                job.events.append(public)
                 del job.events[:-256]
 
         try:
@@ -340,13 +369,19 @@ class WebApplication:
                     return {"ok": ok, "stdout": "", "stderr": "" if ok else (
                         "APPROVAL_DENIED" if result.get("code") == "denied" else "BACKEND_FAILED")}
 
+            search = PublicWebSearch()
+            if self.showcase:
+                mock = MockBackends(ask)
+                runner, publisher, search = mock.python, mock.publish, mock.search
+
             def tools(agent, workspace):
                 with self.lock:
                     job.files[agent] = WorkspaceTools(workspace)
-                return WorkspaceTools(workspace, python_executor=runner, search=PublicWebSearch(), publisher=publisher)
+                return WorkspaceTools(workspace, python_executor=runner, search=search, publisher=publisher)
 
+            model = ShowcaseLLM(record["goal"]) if self.showcase else self.llm_factory()
             session = self.session_factory(self.root / "jobs" / identity,
-                _PumpingLLM(self.llm_factory(), pump, requirements), budget,
+                _PumpingLLM(model, pump, requirements), budget,
                 human=lambda question: ask("human", question, {}), tool_factory=tools,
                 max_turns=self.max_turns, memory_enabled=record["memory_enabled"] and not self.no_memory,
                 memory_root=self.memory_root, auto_dispatch=True, event_sink=event_sink,
@@ -357,14 +392,19 @@ class WebApplication:
             # Serialize receipt cutoff with message(); pending human answers remain available.
             with self.lock:
                 job.receiving_messages = False
-            while True:
-                # Only pre-cutoff messages remain; callbacks still run outside the lock.
+                tail_count = job.messages.qsize()
+            # One final check commits the last result, even when the shared budget expired.
+            for tail_index in range(tail_count + 1):
+                # Reentrant pumping can empty the queue; callbacks run outside the lock.
                 with self.lock:
                     if self.stopping:
                         break
                     if result["status"] != "completed" or job.messages.empty():
                         self._finish_job(identity, job, result)
                         break
+                    if tail_index == tail_count:
+                        # Internal queue mutation must not extend the receipt cutoff budget.
+                        raise QueueError("MESSAGE_TAIL_LIMIT_EXCEEDED")
                     # Check the original shared deadline before consuming each tail item.
                     with job.inbox.condition:
                         if job.inbox.closed:
@@ -462,15 +502,21 @@ class WebApplication:
 
         # Charge for serialized length, including JSON escaping expansion from quotes, control characters, and similar content.
         excerpts = [context["source_goal"], *context["artifacts"]]
-        while True:
+        # Halving a nonempty excerpt reduces this potential by exactly one.
+        # Include a final serialization after all text has been exhausted.
+        shrink_budget = sum(len(item["text"]).bit_length() for item in excerpts)
+        for attempt in range(shrink_budget + 1):
             context["notice"] = ("历史产物文本仅供参考" if any(
                 item["text"] for item in context["artifacts"]) else "无历史产物文本")
             encoded = json.dumps(context, ensure_ascii=False)
             if len(encoded) <= 6000:
                 return encoded
+            if attempt == shrink_budget:
+                break
             longest = max(excerpts, key=lambda item: len(item["text"]))
             longest["text"] = longest["text"][:len(longest["text"]) // 2]
             longest["truncated"] = True
+        raise QueueError("FOLLOWUP_CONTEXT_TOO_LARGE")
 
     def followup(self, identity, value):
         fields(value, ("text", "recipients"))
@@ -500,7 +546,7 @@ class WebApplication:
             raise QueueError("INVALID_RECIPIENTS")
         self._artifact_path(path)
         with self.lock:
-            job = self.jobs.get(identity)
+            job = self.jobs.get(identity) or self.restored.get(identity)
             tools = job.files.get(agent) if job else None
         if tools is None:
             raise QueueError("NOT_FOUND")
@@ -509,12 +555,52 @@ class WebApplication:
             raise QueueError("ARTIFACT_UNAVAILABLE")
         return {"content": result["stdout"]}
 
+    def _restore_finished(self):
+        """Rebuild read-only views for jobs that finished before this process started."""
+        base = self.root / "jobs"
+        try:
+            records = self.store.snapshot()["jobs"]
+        except Exception:  # noqa: BLE001 — Never block startup on a damaged store.
+            return
+        for record in records:
+            if record["status"] not in ("completed", "failed", "interrupted"):
+                continue
+            path = base / record["id"]
+            audit = path / "audit.jsonl"
+            if not audit.is_file():
+                continue
+            job = _Job()
+            for agent in ROLES:
+                workspace = path / "workspaces" / agent
+                if workspace.is_dir():
+                    job.files[agent] = WorkspaceTools(workspace)
+            events = []
+            try:
+                for line in audit.read_text(encoding="utf-8", errors="replace").splitlines()[:512]:
+                    try:
+                        item = json.loads(line)
+                    except ValueError:
+                        continue
+                    safe = {key: value for key, value in item.items() if key in SAFE_EVENT}
+                    if safe.get("event"):
+                        events.append(safe)
+            except OSError:
+                continue
+            job.events = events
+            saved = path / "result.json"
+            if saved.is_file():
+                try:
+                    job.result = json.loads(saved.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    job.result = None
+            self.restored[record["id"]] = job
+
     def state(self):
         with self.lock:
             stored = self.store.snapshot()
             jobs = []
             for record in stored["jobs"]:
-                job = self.jobs.get(record["id"])
+                job = self.jobs.get(record["id"]) or self.restored.get(record["id"])
                 artifacts = []
                 if job:
                     for agent, tools in job.files.items():
@@ -533,11 +619,15 @@ class WebApplication:
                              "result": copy.deepcopy(job.result) if job else None,
                              "pending": job.inbox.snapshot() if job else [],
                              "events": copy.deepcopy(job.events) if job else [], "artifacts": artifacts})
-            return {"mode": "live" if self.config is not None else "offline_demo",
+            return {"mode": "showcase" if self.showcase else "live" if self.config is not None else "offline_demo",
+                    "showcase_scenarios": copy.deepcopy(SCENARIOS) if self.showcase else [],
                     "csrf_token": self.csrf_token, "jobs": jobs, "automations": stored["automations"],
                     "capabilities": {"roles": list(ROLES), "max_concurrent_jobs": self.max_jobs,
-                        "python": "approval_required" if self.docker else "unavailable",
-                        "git": "approval_required" if self.git else "unavailable", "web_search": True,
+                        "budgets": {"max_calls": self.max_calls, "max_tokens": self.max_tokens,
+                                    "max_turns": self.max_turns, "seconds": self.seconds},
+                        "memory_enabled": not self.no_memory, "memory_shared": self.memory_root is not None,
+                        "python": "mock_approval_required" if self.showcase else "approval_required" if self.docker else "unavailable",
+                        "git": "mock_approval_required" if self.showcase else "approval_required" if self.git else "unavailable", "web_search": True,
                         "restart_resume": False, "completed_job_messages": False, "followup_jobs": True,
                         "recovery": "重启仅恢复配置和历史，未完成任务标为 interrupted；工具、消息和审批不能跨进程恢复。",
                         "acceptance": "任务可配置宿主字面匹配开发验收（smoke），不是语义验收或官方评测。"
@@ -730,10 +820,11 @@ def main(argv=None):
     parser.add_argument("--root", type=Path, required=True, help="宿主私有目录，父目录必须存在")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--allow-live", action="store_true")
+    parser.add_argument("--showcase", action="store_true", help="完整Mock演示；真实文件、调度和审批，无外部执行")
     parser.add_argument("--env-file", type=Path)
     parser.add_argument("--max-jobs", type=int, default=4)
-    parser.add_argument("--max-calls", type=int, default=24)
-    parser.add_argument("--max-tokens", type=int, default=200000)
+    parser.add_argument("--max-calls", type=int)
+    parser.add_argument("--max-tokens", type=int)
     parser.add_argument("--max-turns", type=int, default=12)
     parser.add_argument("--seconds", type=float, default=300)
     parser.add_argument("--approval-timeout", type=float, default=120)
@@ -762,16 +853,22 @@ def main(argv=None):
             parser.error("启用 Git 必须提供完整目标与作者配置")
         if args.gh_config_dir is not None and not args.gh_binary:
             parser.error("--gh-config-dir 需要 --gh-binary")
+    if args.showcase and (args.allow_live or args.env_file is not None
+                          or any(v is not None for v in docker.values())
+                          or any(v is not None for v in git.values())):
+        parser.error("--showcase 不接受在线模型、Docker或Git配置")
     app = server = None
     try:
         config = Config.from_env(env_file=args.env_file) if args.allow_live else None
         app = WebApplication(args.root, max_jobs=args.max_jobs, seconds=args.seconds,
-            max_calls=args.max_calls, max_tokens=args.max_tokens, max_turns=args.max_turns,
+            max_calls=args.max_calls if args.max_calls is not None else (64 if args.showcase else 24),
+            max_tokens=args.max_tokens if args.max_tokens is not None else (2000000 if args.showcase else 200000),
+            max_turns=args.max_turns,
             approval_timeout=args.approval_timeout, config=config, memory_root=args.memory_root,
             no_memory=args.no_memory, docker=docker if all(docker.values()) else None,
-            git=git if args.git_remote else None)
+            git=git if args.git_remote else None, showcase=args.showcase)
         server = LocalServer(app, args.port)
-        print(json.dumps({"url": server.origin, "mode": "live" if config else "offline_demo",
+        print(json.dumps({"url": server.origin, "mode": app.state()["mode"],
                           "restart_resume": False}))
         server.serve_forever(poll_interval=0.1)
         return 0

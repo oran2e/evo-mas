@@ -12,10 +12,17 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from mas.llm import (
-    CALL_SEMAPHORE, Budget, BudgetExceeded, Config, FakeLLM, LiveLLM, LLMError,
-    Reply, ToolCall, estimate_prompt_tokens,
+    CALL_SEMAPHORE,
+    Budget,
+    BudgetExceeded,
+    Config,
+    FakeLLM,
+    LiveLLM,
+    LLMError,
+    Reply,
+    ToolCall,
+    estimate_prompt_tokens,
 )
-
 
 MESSAGES = [{"role": "user", "content": "write a file"}]
 TOOLS = [{

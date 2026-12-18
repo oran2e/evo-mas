@@ -1,0 +1,44 @@
+EVO-MAS | Five-minute final presentation + live demo
+Timing: slides 0:00-3:20 | demo 3:20-5:00 | reflection 5:00-5:40
+If the clock runs late, cut the demo to the first two approvals (one minute).
+
+Open the app at http://127.0.0.1:8874 before you start. Say nothing about it until slide 5.
+
+SLIDE 1 — EVO-MAS (15s)
+This is EVO-MAS. Four roles, one session. I will spend one minute on how it works, two on what the mid-test showed, and then show you the running system.
+
+SLIDE 2 — Method — System Design (55s)
+Three layers. A task enters from the web UI or the CLI, goes into a private queue, and one worker opens one collaboration session. Inside, the coordinator delegates to a coder who writes files, a reviewer who checks them independently, and a researcher who can retrieve information. All four use the same HKGAI model; only the prompt, the context and the tool permissions differ. Roles run one at a time and share one budget, so every file has one author and one reviewer.
+
+SLIDE 3 — Method — Collaboration (45s)
+Three mechanisms make that verifiable. Files are handed over explicitly: a role submits an artifact, the host copies it to a real hashed path, and the next role receives that path instead of guessing a folder. Sensitive actions wait for human approval bound to the exact input snapshot, and each approval is good for one action. Each role keeps its own JSON memory with keyword retrieval — stored experience, not model training.
+
+SLIDE 4 — Mid-test Results (50s)
+We ran the three mid-test scenarios — software team, newsroom, securities fund — two tasks each, four roles each. Six of six completed, every role submitted files, no runtime error: 111 calls, about 612 thousand tokens, 443 seconds. The result I want you to remember is the newsroom fact-check. The reviewer refused to clear the claim — thirteen of thirteen claims unverified — and wrote "not publishable as-is". Its own line: missing evidence, not negative evidence. That is independent review doing its job. The limit: these are single development runs with no automatic checks and no web access, so completion is not a correctness score.
+
+SLIDE 5 — In-class Test Results (25s)
+The in-class format is the same, and the layout is already validated by the mid-test. We show the files each role submitted, the handoff mapping, and the status and budget fields. No web search is required. Let me switch to the running system.
+
+DEMO — 1 min 40 s
+[Open http://127.0.0.1:8874]
+One line before I click. The model, the search, the tests and the git call are scripted. Everything the host does — scheduling, files, approvals, budget, verification — is real.
+[Scenario: 完整协作与失败修复 -> 载入演示任务 -> 创建任务]
+One goal, four roles, two checks.
+[Answer the clarification card]
+Before writing anything, the coordinator stops and asks me a question. The agent does not guess.
+[Approve the first python request]
+Every sensitive action stops for approval, bound to this exact script. The first run fails — that is the point.
+[Approve the second python request]
+The coder rewrites it and asks again. Now it passes.
+[Approve the reviewer request, then the git request]
+The reviewer re-runs the test on its own, then the coordinator asks to publish.
+[Open final.md]
+The host checks the final file for the marker and marks it verified — scope smoke. If I had typed no at any approval, the file would read blocked and verification would fail. A model saying done never counts as done here.
+
+SLIDE 6 — Reflection (40s)
+What worked: explicit handoff and independent review held across all six runs. What did not: an early run hit the turn limit because one role wrote a file in sixteen pieces; and reusing a finished session for the next task produced nothing. We fixed both — write each file in one pass, and start follow-ups in a new session with a bounded excerpt. Next: repeat under the same budget and compare single agent, multi-agent and memory. Thank you.
+
+NOT SPOKEN — answers if asked
+- Why one model for four roles: the assignment scores orchestration, not model diversity. Roles differ by prompt, context and tool allowlist, which is what the host enforces.
+- Is the demo real: the host layer is. Model, search, python and git responses are fixed strings; no script runs and nothing is pushed.
+- Why passed=false on some runs: no checks were configured, so the result is candidate-complete, not verified. Smoke checks are literal substring matches, not semantics.

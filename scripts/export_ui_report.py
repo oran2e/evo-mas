@@ -6,9 +6,9 @@ import json
 import math
 import os
 import re
+import secrets
 import stat
 import sys
-import tempfile
 from datetime import datetime
 from pathlib import Path
 
@@ -189,13 +189,16 @@ def project_report(raw, commit):
     tokens, complete = usage(aggregate, "Tokens", "UsageComplete")
     complete = complete and all(task["usage_complete"] for task in tasks)
     failures = {key: 0 for key in sorted(FAILURES)}
+    task_failures = {key: 0 for key in failures}
+    for task in tasks:
+        if not task["passed"]:
+            task_failures[task["failure_class"] or "unknown"] += 1
     if "failure_counts" in aggregate:
         for key, value in object_value(aggregate["failure_counts"]).items():
             failures[enum(key, FAILURES)] = count(value)
+        require(failures == task_failures)
     else:
-        for task in tasks:
-            if not task["passed"]:
-                failures[task["failure_class"] or "unknown"] += 1
+        failures = task_failures
     return {
         "schema_version": 1,
         "source": source,
@@ -243,50 +246,81 @@ def finite_float(value):
     return result
 
 
-def read_report(path):
+def read_report(path, *, with_identity=False):
     path = Path(path)
     before = path.lstat()
     require(stat.S_ISREG(before.st_mode) and before.st_size <= MAX_REPORT_BYTES)
     # Do not follow the final symlink; open nonblocking to avoid hanging if the file is replaced with a FIFO after checking.
     descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    with os.fdopen(descriptor, "rb") as stream:
+    try:
+        stream = os.fdopen(descriptor, "rb")
+    except BaseException:
+        # Ownership transfers only after wrapping succeeds.
+        os.close(descriptor)
+        raise
+    with stream:
         opened = os.fstat(stream.fileno())
         require(stat.S_ISREG(opened.st_mode) and opened.st_size <= MAX_REPORT_BYTES)
         require((before.st_dev, before.st_ino) == (opened.st_dev, opened.st_ino))
         content = stream.read(MAX_REPORT_BYTES + 1)
     require(len(content) <= MAX_REPORT_BYTES)
-    return json.loads(content.decode("utf-8"), object_pairs_hook=unique_object,
+    data = json.loads(content.decode("utf-8"), object_pairs_hook=unique_object,
                       parse_constant=reject_constant, parse_float=finite_float)
+    return (data, (opened.st_dev, opened.st_ino)) if with_identity else data
 
 
-def atomic_write(path, data):
-    """Replace in a trusted, stable directory tree; ancestor identities are not pinned.
+def atomic_write(path, data, *, input_identity=None):
+    """Publish in the opened parent directory, even if its pathname is moved.
 
-    Final-component checks do not reject symlink ancestors or protect against
-    concurrent directory replacement. File fsync does not imply directory durability.
+    Initial ancestor resolution and writers inside the directory must be trusted.
+    Directory descriptors pin directories, not entries; no crash durability is promised.
+    Missing POSIX capabilities fail closed without path-based fallback.
     """
+    require(all(hasattr(os, flag) for flag in ("O_DIRECTORY", "O_CLOEXEC", "O_NOFOLLOW")))
     path = Path(path)
-    try:
-        target = path.lstat()
-    except FileNotFoundError:
-        target = None
-    require(target is None or stat.S_ISREG(target.st_mode))
+    parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     temporary = None
     try:
-        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent,
-                                         prefix=".ui-report-", suffix=".tmp",
-                                         delete=False) as stream:
-            temporary = Path(stream.name)
+        require(stat.S_ISDIR(os.fstat(parent).st_mode))
+        try:
+            target = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            target = None
+        require(target is None or (stat.S_ISREG(target.st_mode) and
+                (target.st_dev, target.st_ino) != input_identity))
+        for _attempt in range(16):
+            candidate = ".ui-report-" + secrets.token_hex(16) + ".tmp"
+            try:
+                descriptor = os.open(candidate, os.O_WRONLY | os.O_CREAT | os.O_EXCL |
+                                     os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+            except FileExistsError:
+                continue
+            temporary = candidate
+            break
+        else:
+            raise ReportError()
+        try:
+            stream = os.fdopen(descriptor, "w", encoding="utf-8")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with stream:
             json.dump(data, stream, ensure_ascii=False, allow_nan=False, indent=2)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
-        os.replace(temporary, path)
-        # Replacement consumes our temporary file; the old path may now belong to someone else.
+        os.replace(temporary, path.name, src_dir_fd=parent, dst_dir_fd=parent)
+        # Replacement consumes our name; never unlink a subsequently reused entry.
         temporary = None
     finally:
-        if temporary is not None:
-            temporary.unlink(missing_ok=True)
+        try:
+            if temporary is not None:
+                try:
+                    os.unlink(temporary, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(parent)
 
 
 class SafeArgumentParser(argparse.ArgumentParser):
@@ -308,7 +342,7 @@ def main(argv=None):
     parser.add_argument("--report", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
                         help="schema2 普通 JSON 文件，文件本身不接受符号链接；父目录及祖先须可信且稳定")
     parser.add_argument("--out", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
-                        help="显式指定输出文件，允许原子覆盖；父目录及祖先须可信且稳定，不保证目录竞态或断电持久性")
+                        help="显式指定输出文件，允许原子覆盖；初次解析及目录内写入者须可信；父目录改名后写入已打开目录，不保证原路径或断电持久性")
     parser.add_argument("--commit", required=True, action=SingleValueAction, default=argparse.SUPPRESS,
                         help="操作者提供的 40 位十六进制提交标识，非签名证据")
     try:
@@ -318,9 +352,10 @@ def main(argv=None):
         require(report_path.absolute() != out_path.absolute())
         if out_path.exists():
             require(not os.path.samefile(report_path, out_path))
-        projected = project_report(read_report(report_path), commit)
-        atomic_write(out_path, projected)
-    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
+        raw, input_identity = read_report(report_path, with_identity=True)
+        projected = project_report(raw, commit)
+        atomic_write(out_path, projected, input_identity=input_identity)
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError, NotImplementedError):
         # JSON, path, system, and argparse errors must not echo user content or exception details.
         print(ERROR_MESSAGE, file=sys.stderr)
         return 1

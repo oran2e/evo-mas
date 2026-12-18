@@ -1,0 +1,100 @@
+{
+  "task1": {
+    "root": "/Users/zicheng/WorkBuddy/2026-11-19-13-46-17/outputs/mid-test-2026/live-run/scenario2_newsroom-t1-1795532225",
+    "status": "completed",
+    "passed": false,
+    "verification": "unverified",
+    "calls": 17,
+    "tokens": 77093,
+    "elapsed_s": 73.549114917,
+    "error": null,
+    "subtask_candidate_count": 4,
+    "artifacts": [
+      {
+        "agent": "coder",
+        "file": "report_draft.md",
+        "bytes": 2876
+      },
+      {
+        "agent": "coordinator",
+        "file": "final.md",
+        "bytes": 2990
+      },
+      {
+        "agent": "researcher",
+        "file": "edited_report.md",
+        "bytes": 3595
+      },
+      {
+        "agent": "researcher",
+        "file": "factcheck.md",
+        "bytes": 3528
+      },
+      {
+        "agent": "researcher",
+        "file": "report_draft.md",
+        "bytes": 2876
+      },
+      {
+        "agent": "reviewer",
+        "file": "factcheck.md",
+        "bytes": 3528
+      },
+      {
+        "agent": "reviewer",
+        "file": "report_draft.md",
+        "bytes": 2876
+      }
+    ]
+  },
+  "task2": {
+    "root": "/Users/zicheng/WorkBuddy/2026-11-19-13-46-17/outputs/mid-test-2026/live-run/scenario2_newsroom-t2-1795532300",
+    "status": "completed",
+    "passed": false,
+    "verification": "unverified",
+    "calls": 19,
+    "tokens": 121663,
+    "elapsed_s": 63.19965283300007,
+    "error": null,
+    "subtask_candidate_count": 4,
+    "artifacts": [
+      {
+        "agent": "coder",
+        "file": "detector_evidence.md",
+        "bytes": 2924
+      },
+      {
+        "agent": "coordinator",
+        "file": "final_v2.md",
+        "bytes": 2803
+      },
+      {
+        "agent": "researcher",
+        "file": "detector_article.md",
+        "bytes": 2696
+      },
+      {
+        "agent": "researcher",
+        "file": "detector_evidence.md",
+        "bytes": 2924
+      },
+      {
+        "agent": "researcher",
+        "file": "detector_factcheck.md",
+        "bytes": 3353
+      },
+      {
+        "agent": "reviewer",
+        "file": "detector_evidence.md",
+        "bytes": 2924
+      },
+      {
+        "agent": "reviewer",
+        "file": "detector_factcheck.md",
+        "bytes": 3353
+      }
+    ],
+    "context": "bounded text excerpt from task1 (new session = platform followup boundary)"
+  },
+  "wall_s": 137.18
+}

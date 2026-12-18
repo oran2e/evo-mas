@@ -8,7 +8,6 @@ from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from time import perf_counter
 
-
 _WINDOWS_RESERVED_NAMES = frozenset(
     {
         "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
