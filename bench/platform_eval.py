@@ -27,11 +27,13 @@ import time
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from bench.stats import bootstrap_ci, paired_delta
 from mas.llm import Budget, Config, FakeLLM, LiveLLM, Reply, ToolCall
 from mas.platform import CollaborationSession
 from mas.platform_tools import WorkspaceTools, _safe_name
 
 MODES = ("single", "multi", "memory")
+MAX_REPEATS = 20
 LIMITATIONS = [
     "development / non-official；正式 closed 集未发布，本工具不提供或冒充该数据集。",
     "contains 只验证最终提交 Markdown 的字面子串，不证明语义质量或一般任务能力。",
@@ -241,9 +243,62 @@ def aggregate(rows):
             "unknown_token_tasks": unknown}
 
 
-def run_evaluation(manifest, output, limits, *, modes=MODES, live_config=None):
+def _repeat_summary(runs):
+    rates = [run["aggregate"]["completion_rate"] for run in runs]
+    elapsed = [run["aggregate"]["elapsed_s"] for run in runs]
+    calls = [run["aggregate"]["calls"] for run in runs]
+    tokens = [run["aggregate"]["tokens"] for run in runs]
+    return {
+        "completion_rate": bootstrap_ci(rates) if all(v is not None for v in rates) else None,
+        "elapsed_s": bootstrap_ci(elapsed),
+        "calls": bootstrap_ci(calls),
+        "tokens": bootstrap_ci(tokens) if all(v is not None for v in tokens) else None,
+    }
+
+
+def _paired_comparisons(modes_data):
+    comparisons = {}
+    pairs = (("multi_vs_single", "single", "multi"), ("memory_vs_multi", "multi", "memory"))
+    for label, base_mode, treat_mode in pairs:
+        if base_mode not in modes_data or treat_mode not in modes_data:
+            continue
+        base_runs = modes_data[base_mode]["runs"]
+        treat_runs = modes_data[treat_mode]["runs"]
+        entry = {}
+        for metric in ("completion_rate", "elapsed_s", "calls", "tokens"):
+            base_vals = [run["aggregate"][metric] for run in base_runs]
+            treat_vals = [run["aggregate"][metric] for run in treat_runs]
+            if all(v is not None for v in base_vals) and all(v is not None for v in treat_vals):
+                entry[metric] = paired_delta(base_vals, treat_vals)
+            else:
+                entry[metric] = None
+        comparisons[label] = entry
+    return comparisons
+
+
+def _run_mode_once(document, mode, mode_root, limits, factory, *, synthetic):
+    training = []
+    memory_root = mode_root / "train-memory"
+    if mode == "memory":
+        memory_root.mkdir(mode=0o700)
+        for index, task in enumerate(document["train_tasks"]):
+            training.append(run_task(task, mode, mode_root / f"train-{index}", limits,
+                                     factory, synthetic=synthetic, memory_root=memory_root,
+                                     split="train"))
+    rows = []
+    for index, task in enumerate(document["tasks"]):
+        rows.append(run_task(task, mode, mode_root / f"eval-{index}", limits, factory,
+                             synthetic=synthetic,
+                             memory_root=mode_root / f"eval-memory-{index}" if mode == "memory" else None,
+                             seed_memory=memory_root if mode == "memory" else None))
+    return rows, training
+
+
+def run_evaluation(manifest, output, limits, *, modes=MODES, live_config=None, repeats=1):
     if not modes or len(set(modes)) != len(modes) or any(m not in MODES for m in modes):
         raise ValueError("评测模式无效或重复")
+    if type(repeats) is not int or not 1 <= repeats <= MAX_REPEATS:
+        raise ValueError(f"repeats 必须为 1–{MAX_REPEATS} 的整数")
     document = load_manifest(manifest)
     output = Path(output).absolute()
     output.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -254,6 +309,8 @@ def run_evaluation(manifest, output, limits, *, modes=MODES, live_config=None):
               "backend": "fake" if synthetic else "live", "model": None if synthetic else live_config.model,
               "manifest": str(Path(manifest).absolute()), "budget_per_task": limits.as_dict(),
               "limitations": LIMITATIONS, "modes": {}}
+    if repeats > 1:
+        report["repeats"] = repeats
 
     def factory(task, mode):
         return synthetic_llm(task, mode) if synthetic else LiveLLM(live_config)
@@ -261,30 +318,53 @@ def run_evaluation(manifest, output, limits, *, modes=MODES, live_config=None):
     for mode in modes:
         mode_root = output / mode
         mode_root.mkdir(mode=0o700)
-        training = []
-        memory_root = mode_root / "train-memory"
-        if mode == "memory":
-            memory_root.mkdir(mode=0o700)
-            for index, task in enumerate(document["train_tasks"]):
-                training.append(run_task(task, mode, mode_root / f"train-{index}", limits,
-                                         factory, synthetic=synthetic, memory_root=memory_root,
-                                         split="train"))
-        rows = []
-        for index, task in enumerate(document["tasks"]):
-            rows.append(run_task(task, mode, mode_root / f"eval-{index}", limits, factory,
-                                 synthetic=synthetic,
-                                 memory_root=mode_root / f"eval-memory-{index}" if mode == "memory" else None,
-                                 seed_memory=memory_root if mode == "memory" else None))
-        report["modes"][mode] = {
-            "memory_status": ("memory-train-attempted" if training else "memory-untrained")
-            if mode == "memory" else "disabled",
-            "tasks": rows, "aggregate": aggregate(rows),
-            "training": {"tasks": training, "aggregate": aggregate(training)}}
+        if repeats == 1:
+            rows, training = _run_mode_once(document, mode, mode_root, limits, factory,
+                                            synthetic=synthetic)
+            report["modes"][mode] = {
+                "memory_status": ("memory-train-attempted" if training else "memory-untrained")
+                if mode == "memory" else "disabled",
+                "tasks": rows, "aggregate": aggregate(rows),
+                "training": {"tasks": training, "aggregate": aggregate(training)}}
+        else:
+            runs = []
+            all_rows = []
+            all_training = []
+            for repeat_index in range(repeats):
+                repeat_root = mode_root / f"repeat-{repeat_index}"
+                repeat_root.mkdir(mode=0o700)
+                rows, training = _run_mode_once(document, mode, repeat_root, limits, factory,
+                                                synthetic=synthetic)
+                runs.append({
+                    "repeat": repeat_index,
+                    "tasks": rows,
+                    "aggregate": aggregate(rows),
+                    "training": {"tasks": training, "aggregate": aggregate(training)},
+                })
+                all_rows.extend(rows)
+                all_training.extend(training)
+            report["modes"][mode] = {
+                "memory_status": ("memory-train-attempted" if all_training else "memory-untrained")
+                if mode == "memory" else "disabled",
+                "tasks": all_rows, "aggregate": aggregate(all_rows),
+                "training": {"tasks": all_training, "aggregate": aggregate(all_training)},
+                "runs": runs, "repeat_stats": _repeat_summary(runs)}
+    if repeats > 1:
+        report["comparisons"] = _paired_comparisons(report["modes"])
     report["elapsed_s"] = time.monotonic() - started
     (output / "results.json").write_text(json.dumps(report, ensure_ascii=False, indent=2,
                                                    allow_nan=False) + "\n", encoding="utf-8")
     (output / "report.md").write_text(markdown_report(report), encoding="utf-8")
     return report
+
+
+def _format_ci(stat):
+    if stat is None or stat.get("mean") is None:
+        return "N/A"
+    low, high = stat.get("ci_low"), stat.get("ci_high")
+    if low is None or high is None:
+        return f"{stat['mean']:.3f} (CI: N/A)"
+    return f"{stat['mean']:.3f} [{low:.3f}, {high:.3f}]"
 
 
 def markdown_report(report):
@@ -301,6 +381,28 @@ def markdown_report(report):
             tokens = "unknown" if values["tokens"] is None else str(values["tokens"])
             lines.append(f"| {mode} / {split} | {values['completed']} / {values['task_count']} | "
                          f"{rate} | {values['elapsed_s']:.3f} | {values['calls']} | {tokens} |")
+    if report.get("repeats", 1) > 1:
+        lines.extend(["", f"## 重复对照统计（repeats={report['repeats']}）", "",
+                      "| 模式 | completion_rate (95% CI) | calls (95% CI) | elapsed_s (95% CI) |",
+                      "| --- | --- | --- | --- |"])
+        for mode, data in report["modes"].items():
+            stats = data.get("repeat_stats", {})
+            lines.append(f"| {mode} | {_format_ci(stats.get('completion_rate'))} | "
+                         f"{_format_ci(stats.get('calls'))} | {_format_ci(stats.get('elapsed_s'))} |")
+        comparisons = report.get("comparisons") or {}
+        if comparisons:
+            lines.extend(["", "| 配对比较 | delta completion_rate (95% CI) | direction |",
+                          "| --- | --- | --- |"])
+            for label, entry in comparisons.items():
+                delta = entry.get("completion_rate")
+                if delta is None:
+                    lines.append(f"| {label} | N/A | inconclusive |")
+                else:
+                    low, high = delta.get("ci_low"), delta.get("ci_high")
+                    span = (f"{delta['delta_mean']:+.3f} [{low:+.3f}, {high:+.3f}]"
+                            if low is not None and high is not None
+                            else f"{delta['delta_mean']:+.3f} (CI: N/A)")
+                    lines.append(f"| {label} | {span} | {delta['direction']} |")
     if "memory" in report["modes"]:
         status = report["modes"]["memory"]["memory_status"]
         lines.extend(["", f"记忆状态：**{status}**；不据此声称效果提升。", ""])
@@ -320,6 +422,8 @@ def main(argv=None):
     parser.add_argument("--max-calls", type=int, default=24)
     parser.add_argument("--max-tokens", type=int, default=200000)
     parser.add_argument("--seconds", type=float, default=120)
+    parser.add_argument("--repeats", type=int, default=1,
+                        help=f"每模式独立重复次数（1–{MAX_REPEATS}）")
     args = parser.parse_args(argv)
     if args.backend == "live" and (not args.allow_live or args.env_file is None):
         parser.error("live 必须同时显式提供 --allow-live 和 --env-file")
@@ -333,7 +437,7 @@ def main(argv=None):
                 raise ValueError("显式 env 文件不存在")
             config = Config.from_env(args.env_file, environ={})
         report = run_evaluation(args.manifest, args.output, limits,
-                                modes=args.modes, live_config=config)
+                                modes=args.modes, live_config=config, repeats=args.repeats)
     except (OSError, ValueError, UnicodeError):
         parser.error("配置、manifest 或输出目录无效；请检查字段、权限及输出目录是否已存在")
     print(json.dumps(report, ensure_ascii=False, allow_nan=False))
