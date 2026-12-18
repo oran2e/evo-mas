@@ -1,0 +1,22 @@
+EVO-MAS | Five-minute presentation script
+Six slides. Target speaking time: 4 min 30 sec. Allow 30 sec for pauses and transitions.
+Spoken script: 527 words. Timing is an estimate; rehearse aloud.
+The five-minute version is a narrated walkthrough, not a live model run.
+
+SLIDE 1 — EVO-MAS (20 seconds)
+Hello everyone. Our project is EVO-MAS, a multi-agent system for collaborative coding. It connects specialized agents through an explicit workflow, with shared files and human approval for sensitive actions. Today I will explain the architecture, walk through our demo, and summarize the evidence and remaining work.
+
+SLIDE 2 — System Architecture (55 seconds)
+The system has three layers. First, users submit tasks through a web interface or the command line. A queue and worker manage execution and session state. Second, a coordinator delegates work to a coder, reviewer, or researcher. These roles can use the same HKGAI model; their differences come from prompts, context, and tool permissions. Third, the host provides controlled tools, role-specific workspaces, and separate memory. Within one session, actions run sequentially, while separate jobs can run concurrently. This makes the collaboration easier to trace: we can see who produced a file, who reviewed it, and what happens next.
+
+SLIDE 3 — Key Implementation Features (50 seconds)
+Three implementation details are especially important. First, agents hand over actual files using explicit mappings. A reviewer receives the submitted artifact instead of guessing a path in another workspace. Second, human approval is tied to the exact input snapshot and is valid for one action. If the input changes, the previous approval does not apply. Third, each role has separate JSON memory with keyword retrieval. This is stored experience, not model training. We also distinguish review comments from real test execution. A convincing review is useful, but only an execution record can show that a program actually ran.
+
+SLIDE 4 — Demo Workflow (60 seconds)
+Our demo task is a small text-normalization function. It applies Unicode NFKC normalization, converts text using casefold, and collapses whitespace. For example, the full-width letters ABC and the German word shown here should become the lowercase output on the slide. This is expected behavior, not a new execution result. The coordinator gives the task to the coder. The coder returns the implementation and test files. The reviewer receives those files and checks both the behavior and edge cases, including empty input and mixed whitespace. The coordinator then summarizes the outcome. During a demonstration, we would inspect the handoff and approval record, and verify the exit code and output if execution is approved.
+
+SLIDE 5 — Current Results (50 seconds)
+We currently have three kinds of evidence, and they should be interpreted separately. A historical web run recorded five model calls and two dispatches, taking about seventeen seconds. A separate Docker run returned exit code zero and reported that both tests passed. The project audit also recorded two thousand one hundred and ninety-four passing offline tests, with four skipped. These results support different parts of the implementation. They do not establish a task success rate, and they do not prove that the current demo has completed end to end. We still need a controlled comparison before claiming that multiple agents or memory improve performance.
+
+SLIDE 6 — Limitations & Next Steps (35 seconds)
+Our main contribution is an implemented workflow for delegation, file handoff, human approval, and role-specific memory. The next step is to compare a single agent, multiple agents, and multiple agents with memory under the same budget. We will measure task completion, time, and token use, with repeated runs and a separate test set. End-to-end execution evidence and measurable memory benefits remain open. Thank you, and I welcome your questions.

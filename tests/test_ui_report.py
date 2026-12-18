@@ -1,5 +1,6 @@
 """Synthetic report tests for safe export; read neither historical run files nor environment configuration."""
 import copy
+import errno
 import json
 import os
 import shutil
@@ -49,6 +50,281 @@ def assert_safe_failure(capsys):
     assert captured.err == exporter.ERROR_MESSAGE + "\n"
 
 
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("move_parent", [False, True])
+@pytest.mark.parametrize("error_type", [TypeError, NotImplementedError, OSError])
+def test_unlink_failure_preserves_target_and_closes_parent(
+    tmp_path, report, capsys, monkeypatch, existing_output, move_parent, error_type,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    parent = tmp_path / "output"
+    parent.mkdir()
+    moved = tmp_path / "moved"
+    target = parent / "out.json"
+    previous = b"original output\n"
+    if existing_output:
+        target.write_bytes(previous)
+    real_open, real_close = os.open, os.close
+    parents, files, cleanups, closes = [], [], [], []
+    name = ".ui-report-" + "ab" * 16 + ".tmp"
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        elif dir_fd is not None:
+            files.append(descriptor)
+        return descriptor
+
+    def fail_replace(src, dst, *, src_dir_fd, dst_dir_fd):
+        assert (src, dst, src_dir_fd, dst_dir_fd) == (name, target.name, parents[0], parents[0])
+        if move_parent:
+            parent.rename(moved)
+            parent.mkdir()
+            (parent / name).write_bytes(b"unrelated temporary name")
+            target.write_bytes(b"unrelated target")
+        raise OSError("synthetic private replace diagnostic")
+
+    def fail_unlink(path, *, dir_fd=None):
+        cleanups.append((path, dir_fd))
+        assert (path, dir_fd) == (name, parents[0])
+        raise error_type("synthetic private cleanup diagnostic")
+
+    def tracked_close(descriptor):
+        closes.append(descriptor)
+        return real_close(descriptor)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.secrets, "token_hex", lambda size: "ab" * 16)
+        patch.setattr(exporter.os, "open", tracked_open)
+        patch.setattr(exporter.os, "replace", fail_replace)
+        patch.setattr(exporter.os, "unlink", fail_unlink)
+        patch.setattr(exporter.os, "close", tracked_close)
+        assert invoke(source, target) == 1
+    assert_safe_failure(capsys)
+    assert source.read_bytes() == original
+    actual_parent = moved if move_parent else parent
+    actual_target = actual_parent / target.name
+    assert actual_target.read_bytes() == previous if existing_output else not actual_target.exists()
+    # Failed unlink leaves our projection behind; do not claim successful cleanup.
+    assert json.loads((actual_parent / name).read_text()) == exporter.project_report(report, COMMIT)
+    assert cleanups == [(name, parents[0])]
+    assert closes == parents and len(parents) == len(files) == 1
+    for descriptor in parents + files:
+        with pytest.raises(OSError) as closed:
+            os.fstat(descriptor)
+        assert closed.value.errno == errno.EBADF
+    if move_parent:
+        assert (parent / name).read_bytes() == b"unrelated temporary name"
+        assert target.read_bytes() == b"unrelated target"
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("publish", [False, True])
+@pytest.mark.parametrize("close_first", [False, True])
+def test_parent_close_error_reports_failure_without_retry_or_rollback(
+    tmp_path, report, capsys, monkeypatch, existing_output, publish, close_first,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    previous = b"original output\n"
+    if existing_output:
+        target.write_bytes(previous)
+    real_open, real_close, real_replace = os.open, os.close, os.replace
+    parents, closes, replacements = [], [], []
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        return descriptor
+
+    def tracked_replace(src, dst, *, src_dir_fd, dst_dir_fd):
+        replacements.append((src_dir_fd, dst_dir_fd))
+        assert src_dir_fd == dst_dir_fd == parents[0]
+        if not publish:
+            raise OSError("synthetic private replace diagnostic")
+        return real_replace(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    def fail_parent_close(descriptor):
+        assert descriptor == parents[0]
+        closes.append(descriptor)
+        if close_first:
+            real_close(descriptor)
+        raise OSError(errno.EIO, "synthetic private close diagnostic")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(exporter.os, "open", tracked_open)
+            patch.setattr(exporter.os, "replace", tracked_replace)
+            patch.setattr(exporter.os, "close", fail_parent_close)
+            assert invoke(source, target) == 1
+        assert_safe_failure(capsys)
+        assert source.read_bytes() == original
+        assert len(parents) == 1 and closes == parents
+        assert replacements == [(parents[0], parents[0])]
+        assert not list(tmp_path.glob(".ui-report-*.tmp"))
+        if publish:
+            assert json.loads(target.read_text()) == exporter.project_report(report, COMMIT)
+        else:
+            assert target.read_bytes() == previous if existing_output else not target.exists()
+        if close_first:
+            with pytest.raises(OSError) as closed:
+                os.fstat(parents[0])
+            assert closed.value.errno == errno.EBADF
+        else:
+            # The injected failure left the fd open; production must not blindly retry.
+            assert os.fstat(parents[0]).st_ino == tmp_path.stat().st_ino
+    finally:
+        if parents and not close_first:
+            real_close(parents[0])
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("error_type", [OSError, ValueError, KeyboardInterrupt, SystemExit])
+def test_read_fdopen_failure_closes_owned_descriptor(
+    tmp_path, report, capsys, monkeypatch, existing_output, error_type,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    previous = b"original output\n"
+    if existing_output:
+        target.write_bytes(previous)
+    captured = []
+    injected = error_type("synthetic private diagnostic")
+
+    def fail_fdopen(descriptor, mode):
+        assert mode == "rb"
+        captured.append(descriptor)
+        raise injected
+
+    def unexpected_write(*args, **kwargs):
+        pytest.fail("Output writer must not run after input wrapping fails")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(exporter.os, "fdopen", fail_fdopen)
+            patch.setattr(exporter, "atomic_write", unexpected_write)
+            if issubclass(error_type, Exception):
+                assert invoke(source, target) == 1
+                assert_safe_failure(capsys)
+            else:
+                with pytest.raises(error_type) as stopped:
+                    invoke(source, target)
+                assert stopped.value is injected
+                assert capsys.readouterr() == ("", "")
+        assert source.read_bytes() == original
+        if existing_output:
+            assert target.read_bytes() == previous
+        else:
+            assert not target.exists()
+        descriptor, = captured
+        with pytest.raises(OSError) as failure:
+            os.fstat(descriptor)
+        assert failure.value.errno == errno.EBADF
+    finally:
+        # Release the real descriptor even when running against the leaking implementation.
+        for descriptor in captured:
+            try:
+                os.close(descriptor)
+            except OSError as error:
+                if error.errno != errno.EBADF:
+                    raise
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("switch_parent", [False, True])
+@pytest.mark.parametrize("error_type", [OSError, ValueError, KeyboardInterrupt, SystemExit])
+def test_output_fdopen_failure_releases_owned_resources(
+    tmp_path, report, capsys, monkeypatch, existing_output, switch_parent, error_type,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    parent, moved = tmp_path / "output", tmp_path / "moved-output"
+    parent.mkdir()
+    target = parent / "out.json"
+    previous, foreign = b"original output\n", b"foreign temporary\n"
+    if existing_output:
+        target.write_bytes(previous)
+    real_open, real_fdopen, real_unlink = os.open, os.fdopen, os.unlink
+    parents, descriptors, names, cleanups = [], [], [], []
+    injected = error_type("synthetic private diagnostic")
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        elif dir_fd is not None:
+            assert dir_fd == parents[0]
+            descriptors.append(descriptor)
+            names.append(path)
+        return descriptor
+
+    def fail_output_fdopen(descriptor, mode, **kwargs):
+        if mode == "rb":
+            return real_fdopen(descriptor, mode, **kwargs)
+        assert mode == "w" and kwargs == {"encoding": "utf-8"}
+        assert descriptors == [descriptor]
+        assert len(names) == 1
+        if switch_parent:
+            parent.rename(moved)
+            parent.mkdir()
+            target.write_bytes(b"replacement output\n")
+            (parent / names[0]).write_bytes(foreign)
+        raise injected
+
+    def tracked_unlink(path, *, dir_fd=None):
+        cleanups.append((path, dir_fd))
+        return real_unlink(path, dir_fd=dir_fd)
+
+    def forbidden_replace(*args, **kwargs):
+        pytest.fail("Wrapping failure must not publish output")
+
+    try:
+        with monkeypatch.context() as patch:
+            patch.setattr(exporter.os, "open", tracked_open)
+            patch.setattr(exporter.os, "fdopen", fail_output_fdopen)
+            patch.setattr(exporter.os, "unlink", tracked_unlink)
+            patch.setattr(exporter.os, "replace", forbidden_replace)
+            if issubclass(error_type, Exception):
+                assert invoke(source, target) == 1
+                assert_safe_failure(capsys)
+            else:
+                with pytest.raises(error_type) as stopped:
+                    invoke(source, target)
+                assert stopped.value is injected
+                assert capsys.readouterr() == ("", "")
+        directory_fd, = parents
+        output_fd, = descriptors
+        name, = names
+        assert cleanups == [(name, directory_fd)]
+        for descriptor in (directory_fd, output_fd):
+            with pytest.raises(OSError) as failure:
+                os.fstat(descriptor)
+            assert failure.value.errno == errno.EBADF
+        opened_parent = moved if switch_parent else parent
+        assert not list(opened_parent.glob(".ui-report-*.tmp"))
+        if existing_output:
+            assert (opened_parent / target.name).read_bytes() == previous
+        else:
+            assert not (opened_parent / target.name).exists()
+        if switch_parent:
+            assert target.read_bytes() == b"replacement output\n"
+            assert (parent / name).read_bytes() == foreign
+        assert source.read_bytes() == original
+    finally:
+        # Avoid leaking real descriptors when this regression is run against broken code.
+        for descriptor in descriptors + parents:
+            try:
+                os.close(descriptor)
+            except OSError as error:
+                if error.errno != errno.EBADF:
+                    raise
+
+
 @pytest.mark.parametrize("linked_side", ["input", "output"])
 def test_stable_symlink_ancestor_is_not_rejected(tmp_path, report, capsys, linked_side):
     # Only the final component is checked; trusted stable ancestors are a precondition.
@@ -67,12 +343,138 @@ def test_stable_symlink_ancestor_is_not_rejected(tmp_path, report, capsys, linke
     assert capsys.readouterr() == ("", "")
 
 
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("switch_at", ["parent_open", "temporary_open"])
+def test_parent_switch_before_creation_pins_all_output_operations(
+    tmp_path, report, capsys, monkeypatch, existing_output, switch_at,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    parent, moved = tmp_path / "output", tmp_path / "moved-output"
+    parent.mkdir()
+    target = parent / "out.json"
+    if existing_output:
+        target.write_bytes(b"old output\n")
+    real_open, real_replace = os.open, os.replace
+    parents, files, replacements, switches = [], [], [], []
+    token = "ab" * 16
+    name = ".ui-report-" + token + ".tmp"
+
+    def switch():
+        assert not switches
+        switches.append(True)
+        parent.rename(moved)
+        parent.mkdir()
+        target.write_bytes(b"foreign output\n")
+        (parent / name).write_bytes(b"foreign temporary\n")
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        if dir_fd is not None:
+            assert path == name and dir_fd == parents[0]
+            if switch_at == "temporary_open":
+                switch()
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+            if switch_at == "parent_open":
+                switch()
+        elif dir_fd is not None:
+            files.append(descriptor)
+        return descriptor
+
+    def tracked_replace(src, dst, *, src_dir_fd=None, dst_dir_fd=None):
+        replacements.append((src, dst, src_dir_fd, dst_dir_fd))
+        return real_replace(src, dst, src_dir_fd=src_dir_fd, dst_dir_fd=dst_dir_fd)
+
+    def forbidden_unlink(*args, **kwargs):
+        pytest.fail("Successful replacement must release temporary-name ownership")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "open", tracked_open)
+        patch.setattr(exporter.os, "replace", tracked_replace)
+        patch.setattr(exporter.os, "unlink", forbidden_unlink)
+        patch.setattr(exporter.secrets, "token_hex", lambda size: token)
+        assert invoke(source, target) == 0
+    directory_fd, = parents
+    output_fd, = files
+    assert switches == [True]
+    assert replacements == [(name, target.name, directory_fd, directory_fd)]
+    for descriptor in (directory_fd, output_fd):
+        with pytest.raises(OSError) as closed:
+            os.fstat(descriptor)
+        assert closed.value.errno == errno.EBADF
+    assert json.loads((moved / target.name).read_text()) == exporter.project_report(report, COMMIT)
+    assert not list(moved.glob(".ui-report-*.tmp"))
+    assert target.read_bytes() == b"foreign output\n"
+    assert (parent / name).read_bytes() == b"foreign temporary\n"
+    assert source.read_bytes() == original
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("replace_input_path", [False, True])
+def test_late_input_hardlink_rejected_using_opened_input_identity(
+    tmp_path, report, capsys, monkeypatch, existing_output, replace_input_path,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    original_stat = source.stat()
+    target, preserved = tmp_path / "out.json", tmp_path / "old-output.json"
+    if existing_output:
+        target.write_bytes(b"old output\n")
+    real_project, real_open = exporter.project_report, os.open
+    parents, injections = [], []
+    moved = tmp_path / "opened-input.json"
+
+    def link_after_read(raw, commit):
+        projected = real_project(raw, commit)
+        injections.append(True)
+        if existing_output:
+            target.rename(preserved)
+        if replace_input_path:
+            source.rename(moved)
+            source.write_bytes(b"replacement input path\n")
+        os.link(moved if replace_input_path else source, target)
+        return projected
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        assert dir_fd is None, "Input alias must be rejected before temporary creation"
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        return descriptor
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Input alias rejection must not publish or clean up any entry")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter, "project_report", link_after_read)
+        patch.setattr(exporter.os, "open", tracked_open)
+        patch.setattr(exporter.os, "replace", forbidden)
+        patch.setattr(exporter.os, "unlink", forbidden)
+        patch.setattr(exporter.secrets, "token_hex", forbidden)
+        assert invoke(source, target) == 1
+    assert injections == [True]
+    directory_fd, = parents
+    with pytest.raises(OSError) as closed:
+        os.fstat(directory_fd)
+    assert closed.value.errno == errno.EBADF
+    assert_safe_failure(capsys)
+    assert (target.stat().st_dev, target.stat().st_ino) == (original_stat.st_dev, original_stat.st_ino)
+    assert target.read_bytes() == original
+    assert (moved if replace_input_path else source).read_bytes() == original
+    if replace_input_path:
+        assert source.read_bytes() == b"replacement input path\n"
+    if existing_output:
+        assert preserved.read_bytes() == b"old output\n"
+    assert not list(tmp_path.glob(".ui-report-*.tmp"))
+
+
 @pytest.mark.parametrize("reuse_temporary_name", [False, True])
-def test_untrusted_parent_switch_characterizes_unpinned_paths(
+def test_parent_switch_keeps_export_in_opened_directory(
     tmp_path, report, capsys, monkeypatch, reuse_temporary_name,
 ):
-    # Deliberately violate the trust precondition in a private synthetic directory.
-    # This records a limitation, not a required security guarantee or a race fix.
+    # Rename the parent after opening; operations must stay in the pinned directory.
     source = write_report(tmp_path, report)
     before = source.read_bytes()
     parent, moved = tmp_path / "output", tmp_path / "original-output"
@@ -98,17 +500,150 @@ def test_untrusted_parent_switch_characterizes_unpinned_paths(
         status = invoke(source, target)
     assert len(captured) == 1
     assert source.read_bytes() == before
-    assert (moved / "out.json").read_bytes() == b"original output\n"
-    assert json.loads((moved / captured[0]).read_text()) == exporter.project_report(report, COMMIT)
-    assert not list(parent.glob(".ui-report-*.tmp"))
+    assert json.loads((moved / "out.json").read_text()) == exporter.project_report(report, COMMIT)
+    assert not list(moved.glob(".ui-report-*.tmp"))
+    assert target.read_bytes() == b"replacement directory output\n"
     if reuse_temporary_name:
-        assert status == 0
-        assert target.read_bytes() == foreign
-        assert capsys.readouterr() == ("", "")
+        assert (parent / captured[0]).read_bytes() == foreign
     else:
-        assert status == 1
-        assert target.read_bytes() == b"replacement directory output\n"
-        assert_safe_failure(capsys)
+        assert not list(parent.glob(".ui-report-*.tmp"))
+    assert status == 0
+    assert capsys.readouterr() == ("", "")
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+def test_temporary_collision_limit_preserves_foreign_entries(
+    tmp_path, report, capsys, monkeypatch, existing_output,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    if existing_output:
+        target.write_bytes(b"original output\n")
+    tokens = [f"{index:032x}" for index in range(16)]
+    collisions = {f".ui-report-{token}.tmp": f"foreign-{index}".encode()
+                  for index, token in enumerate(tokens)}
+    for name, content in collisions.items():
+        (tmp_path / name).write_bytes(content)
+    real_open = os.open
+    attempts, parents = [], []
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        if dir_fd is not None:
+            attempts.append((path, dir_fd))
+            assert flags & os.O_EXCL and flags & os.O_NOFOLLOW
+        descriptor = real_open(path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        return descriptor
+
+    def next_token(size):
+        assert size == 16
+        assert len(attempts) < 16, "Collision retries must remain bounded"
+        return tokens[len(attempts)]
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Collisions must not trigger replacement or foreign-file cleanup")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "open", tracked_open)
+        patch.setattr(exporter.secrets, "token_hex", next_token)
+        patch.setattr(exporter.os, "replace", forbidden)
+        patch.setattr(exporter.os, "unlink", forbidden)
+        assert invoke(source, target) == 1
+    assert_safe_failure(capsys)
+    parent, = parents
+    assert attempts == [(name, parent) for name in collisions]
+    with pytest.raises(OSError) as closed:
+        os.fstat(parent)
+    assert closed.value.errno == errno.EBADF
+    assert source.read_bytes() == original
+    assert {p.name: p.read_bytes() for p in tmp_path.glob(".ui-report-*.tmp")} == collisions
+    assert target.read_bytes() == b"original output\n" if existing_output else not target.exists()
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("flag", ["O_DIRECTORY", "O_CLOEXEC", "O_NOFOLLOW"])
+def test_missing_directory_flag_fails_before_output_open(
+    tmp_path, monkeypatch, existing_output, flag,
+):
+    target = tmp_path / "out.json"
+    if existing_output:
+        target.write_bytes(b"original output\n")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Missing platform flags must fail before any output operation")
+
+    with monkeypatch.context() as patch:
+        patch.delattr(exporter.os, flag)
+        for operation in ("open", "replace", "unlink"):
+            patch.setattr(exporter.os, operation, forbidden)
+        with pytest.raises(exporter.ReportError):
+            exporter.atomic_write(target, {})
+    assert target.read_bytes() == b"original output\n" if existing_output else not target.exists()
+    assert not list(tmp_path.glob(".ui-report-*.tmp"))
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+@pytest.mark.parametrize("operation", ["stat", "open", "replace"])
+def test_unsupported_dir_fd_fails_without_path_fallback(
+    tmp_path, report, capsys, monkeypatch, existing_output, operation,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    target = tmp_path / "out.json"
+    if existing_output:
+        target.write_bytes(b"original output\n")
+    originals = {name: getattr(os, name) for name in ("open", "stat", "replace")}
+    parents, injected, replacements = [], [], []
+    failed = False
+
+    def tracked_open(path, flags, mode=0o777, *, dir_fd=None):
+        nonlocal failed
+        assert not failed, "No path-based open fallback after an unsupported operation"
+        if operation == "open" and dir_fd is not None:
+            injected.append(dir_fd)
+            failed = True
+            raise NotImplementedError("synthetic private diagnostic")
+        descriptor = originals["open"](path, flags, mode, dir_fd=dir_fd)
+        if flags & os.O_DIRECTORY:
+            parents.append(descriptor)
+        return descriptor
+
+    def tracked_stat(path, *, dir_fd=None, follow_symlinks=True):
+        nonlocal failed
+        assert not failed, "No stat fallback after an unsupported operation"
+        if operation == "stat" and dir_fd is not None:
+            injected.append(dir_fd)
+            failed = True
+            raise NotImplementedError("synthetic private diagnostic")
+        return originals["stat"](path, dir_fd=dir_fd, follow_symlinks=follow_symlinks)
+
+    def tracked_replace(source_name, target_name, *, src_dir_fd=None, dst_dir_fd=None):
+        nonlocal failed
+        assert not failed, "No replacement fallback after an unsupported operation"
+        replacements.append((src_dir_fd, dst_dir_fd))
+        assert operation == "replace"
+        assert src_dir_fd is not None and src_dir_fd == dst_dir_fd
+        injected.append(src_dir_fd)
+        failed = True
+        raise NotImplementedError("synthetic private diagnostic")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "open", tracked_open)
+        patch.setattr(exporter.os, "stat", tracked_stat)
+        patch.setattr(exporter.os, "replace", tracked_replace)
+        assert invoke(source, target) == 1
+    assert_safe_failure(capsys)
+    parent, = parents
+    assert injected == [parent]
+    assert replacements == ([(parent, parent)] if operation == "replace" else [])
+    with pytest.raises(OSError) as closed:
+        os.fstat(parent)
+    assert closed.value.errno == errno.EBADF
+    assert source.read_bytes() == original
+    assert target.read_bytes() == b"original output\n" if existing_output else not target.exists()
+    assert not list(tmp_path.glob(".ui-report-*.tmp"))
 
 
 def test_help_states_directory_trust_precondition(capsys):
@@ -118,7 +653,8 @@ def test_help_states_directory_trust_precondition(capsys):
     output = capsys.readouterr()
     assert output.err == ""
     assert "父目录及祖先须可信且稳定" in output.out
-    assert "不保证目录竞态或断电持久性" in output.out
+    assert "父目录改名后写入已打开目录" in output.out
+    assert "不保证原路径或断电持久性" in output.out
 
 
 def test_projection_whitelist_and_fixed_gates(report):
@@ -532,6 +1068,21 @@ def test_all_failure_enums_preserve_counts(report, failure):
     assert {"predicate_miss", "budget_exceeded", "turn_limit"} <= result["summary"]["failures"].keys()
 
 
+@pytest.mark.parametrize("mutation", ["wrong_count", "passed_task", "missing_category"])
+def test_failure_aggregate_must_match_failed_task_details(report, mutation):
+    report["tasks"][0].update(passed=False, failure_class="predicate_miss")
+    report["aggregate"].update(passed_tasks=0, failure_counts={"predicate_miss": 1})
+    if mutation == "wrong_count":
+        report["aggregate"]["failure_counts"]["predicate_miss"] = 0
+    elif mutation == "passed_task":
+        report["tasks"][0]["passed"] = True
+        report["aggregate"]["passed_tasks"] = 1
+    else:
+        report["aggregate"]["failure_counts"] = {"tool_error": 1}
+    with pytest.raises(exporter.ReportError):
+        exporter.project_report(report, COMMIT)
+
+
 @pytest.mark.parametrize("value", ["", "2026-02-30T00:00:00Z", "2026-11-19", "2026-11-19X12:30:00",
                                    "2026-11-19T25:00:00Z", "2026-11-19T00:00:00+00:99", "PRIVATE_SENTINEL"])
 def test_invalid_iso_date(report, value):
@@ -617,19 +1168,20 @@ def test_successful_replace_releases_temporary_path(
     if existing_output:
         target.write_text("previous", encoding="utf-8")
     real_replace = exporter.os.replace
-    real_unlink = Path.unlink
+    real_unlink = exporter.os.unlink
     consumed = []
     cleanup_calls = []
     replacement_content = b"independent new file at consumed temporary path\n"
 
-    def replace(source_path, target_path):
-        real_replace(source_path, target_path)
-        consumed.append(Path(source_path))
+    def replace(source_path, target_path, **kwargs):
+        assert kwargs["src_dir_fd"] == kwargs["dst_dir_fd"]
+        real_replace(source_path, target_path, **kwargs)
+        consumed.append(tmp_path / source_path)
         if after_replace == "path_reused":
-            Path(source_path).write_bytes(replacement_content)
+            (tmp_path / source_path).write_bytes(replacement_content)
 
     def unlink(path, *args, **kwargs):
-        if path in consumed:
+        if tmp_path / path in consumed:
             cleanup_calls.append(path)
             if after_replace == "cleanup_denied":
                 raise PermissionError("CLEANUP_PRIVATE_CANARY")
@@ -637,7 +1189,7 @@ def test_successful_replace_releases_temporary_path(
 
     with monkeypatch.context() as patch:
         patch.setattr(exporter.os, "replace", replace)
-        patch.setattr(Path, "unlink", unlink)
+        patch.setattr(exporter.os, "unlink", unlink)
         result = invoke(source, target)
 
     assert result == 0
@@ -657,14 +1209,83 @@ def test_atomic_failure_keeps_existing_output(tmp_path, report, capsys, monkeypa
     target = tmp_path / "out.json"
     target.write_text("previous", encoding="utf-8")
 
-    def fail(*args):
+    calls = []
+
+    def fail(source_name, target_name, *, src_dir_fd, dst_dir_fd):
+        assert src_dir_fd == dst_dir_fd
+        assert target_name == target.name
+        calls.append(source_name)
         raise OSError("PRIVATE_SENTINEL /private/path")
 
     monkeypatch.setattr(exporter.os, "replace", fail)
     assert invoke(source, target) == 1
+    assert len(calls) == 1
     assert target.read_text() == "previous"
     assert not list(tmp_path.glob(".ui-report-*.tmp"))
     assert_safe_failure(capsys)
+
+
+@pytest.mark.parametrize("existing_output", [False, True])
+def test_replace_failure_after_parent_switch_cleans_opened_directory(
+    tmp_path, report, capsys, monkeypatch, existing_output,
+):
+    source = write_report(tmp_path, report)
+    original = source.read_bytes()
+    parent, moved = tmp_path / "output", tmp_path / "moved-output"
+    parent.mkdir()
+    target = parent / "out.json"
+    previous = b"previous complete projection\n"
+    if existing_output:
+        target.write_bytes(previous)
+    foreign = b"independent replacement-directory file\n"
+    real_sync, real_unlink = exporter.os.fsync, exporter.os.unlink
+    file_descriptors, directory_descriptors, cleanups = [], [], []
+    names = []
+
+    def switch_after_sync(descriptor):
+        real_sync(descriptor)
+        file_descriptors.append(descriptor)
+        names.extend(path.name for path in parent.glob(".ui-report-*.tmp"))
+        assert len(names) == 1
+        parent.rename(moved)
+        parent.mkdir()
+        (parent / names[0]).write_bytes(foreign)
+        target.write_bytes(foreign)
+
+    def fail_replace(source_name, target_name, *, src_dir_fd, dst_dir_fd):
+        directory_descriptors.append(src_dir_fd)
+        assert src_dir_fd == dst_dir_fd
+        opened = os.fstat(src_dir_fd)
+        actual = moved.stat()
+        assert (opened.st_dev, opened.st_ino) == (actual.st_dev, actual.st_ino)
+        assert source_name == names[0] and target_name == target.name
+        raise OSError("REPLACE_PRIVATE_CANARY")
+
+    def unlink(name, *, dir_fd):
+        cleanups.append((name, dir_fd))
+        return real_unlink(name, dir_fd=dir_fd)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(exporter.os, "fsync", switch_after_sync)
+        patch.setattr(exporter.os, "replace", fail_replace)
+        patch.setattr(exporter.os, "unlink", unlink)
+        assert invoke(source, target) == 1
+
+    assert_safe_failure(capsys)
+    assert len(directory_descriptors) == len(file_descriptors) == 1
+    assert cleanups == [(names[0], directory_descriptors[0])]
+    assert not list(moved.glob(".ui-report-*.tmp"))
+    assert (parent / names[0]).read_bytes() == foreign
+    assert target.read_bytes() == foreign
+    if existing_output:
+        assert (moved / target.name).read_bytes() == previous
+    else:
+        assert not (moved / target.name).exists()
+    assert source.read_bytes() == original
+    for descriptor in file_descriptors + directory_descriptors:
+        with pytest.raises(OSError) as closed:
+            os.fstat(descriptor)
+        assert closed.value.errno == errno.EBADF
 
 
 @pytest.mark.parametrize("stage", ["partial_write", "fsync"])
@@ -727,7 +1348,7 @@ def test_cleanup_failure_is_redacted_without_retry(
     events = []
     residuals = []
     descriptors = []
-    real_unlink = Path.unlink
+    real_unlink = exporter.os.unlink
     real_sync = exporter.os.fsync
 
     def partial_write(data, stream, **kwargs):
@@ -743,24 +1364,24 @@ def test_cleanup_failure_is_redacted_without_retry(
             raise OSError("PRIMARY_PRIVATE_CANARY")
         return real_sync(descriptor)
 
-    def replace(*args):
+    def replace(*args, **kwargs):
         events.append("replace")
         assert stage == "replace", "replacement must not follow an earlier failure"
         raise OSError("PRIMARY_PRIVATE_CANARY")
 
     def unlink(path, *args, **kwargs):
-        if path.parent == tmp_path and path.name.startswith(".ui-report-"):
+        if str(path).startswith(".ui-report-"):
             events.append("unlink")
-            assert kwargs == {"missing_ok": True}
-            assert path.is_file()
-            residuals.append(path)
+            assert set(kwargs) == {"dir_fd"}
+            assert (tmp_path / path).is_file()
+            residuals.append(tmp_path / path)
             raise PermissionError("CLEANUP_PRIVATE_CANARY")
         return real_unlink(path, *args, **kwargs)
 
     with monkeypatch.context() as patch:
         patch.setattr(exporter.os, "replace", replace)
         patch.setattr(exporter.os, "fsync", sync)
-        patch.setattr(Path, "unlink", unlink)
+        patch.setattr(exporter.os, "unlink", unlink)
         if stage == "partial_write":
             patch.setattr(exporter.json, "dump", partial_write)
         result = invoke(source, target)
@@ -940,6 +1561,52 @@ def test_actual_ui_validate_report_accepts_projection(report):
                             capture_output=True, text=True, check=False, timeout=15)
     assert result.returncode == 0
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("mutation", [
+    "total", "passed", "task_verdict", "failure_count", "failure_verdict", "failure_category",
+])
+def test_actual_ui_rejects_inconsistent_task_summary(report, mutation):
+    node = shutil.which("node")
+    assert node is not None, "Node is required for the actual UI validator contract"
+    app = (ROOT / "ui" / "app.js").read_text(encoding="utf-8")
+    labels = app[app.index("const failureLabels ="):app.index("const gateLabels =")]
+    validator = app[app.index("function validateReport("):app.index("function activateView(")]
+    valid = exporter.project_report(report, COMMIT)
+    inconsistent = copy.deepcopy(valid)
+    if mutation == "total":
+        inconsistent["summary"]["total"] = 2
+    elif mutation == "passed":
+        inconsistent["summary"]["passed"] = 0
+    elif mutation == "task_verdict":
+        inconsistent["tasks"][0]["passed"] = False
+    else:
+        task = inconsistent["tasks"][0]
+        task.update(passed=False, failure_class="predicate_miss")
+        inconsistent["summary"]["passed"] = 0
+        if mutation == "failure_count":
+            inconsistent["summary"]["failures"]["predicate_miss"] = 0
+        elif mutation == "failure_verdict":
+            task["passed"] = True
+            inconsistent["summary"]["passed"] = 1
+            inconsistent["summary"]["failures"]["predicate_miss"] = 1
+        else:
+            task["failure_class"] = "budget_exceeded"
+            inconsistent["summary"]["failures"]["predicate_miss"] = 1
+    script = (
+        "const assert = require('node:assert/strict');"
+        "const fs = require('node:fs');" + labels
+        + "const gateLabels = new Map([['blocked',''], ['pending','']]);\n"
+        + validator
+        + "\nconst [valid, inconsistent] = JSON.parse(fs.readFileSync(0, 'utf8'));"
+        "assert.equal(validateReport(valid), valid);"
+        "assert.throws(() => validateReport(inconsistent), /summary/);"
+    )
+    result = subprocess.run(
+        [node, "-e", script], input=json.dumps([valid, inconsistent]),
+        capture_output=True, text=True, check=False, timeout=15,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
 
 
 @pytest.mark.parametrize("gate_id", ["baseline", "docker", "multi-agent", "memory"])

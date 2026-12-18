@@ -1,0 +1,35 @@
+{
+  "scenario": "scenario_1_software_engineering",
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "backend": "live HKGAI",
+  "web_search": false,
+  "python": false,
+  "git": false,
+  "root": "/Users/zicheng/WorkBuddy/2026-11-19-13-46-17/outputs/mid-test-2026/live-run/scenario1-1795531770",
+  "records": [
+    {
+      "task": "task1",
+      "elapsed_wall_s": 68.28,
+      "status": "completed",
+      "passed": false,
+      "verification": "unverified",
+      "calls": 22,
+      "tokens": 99706,
+      "elapsed_s": 68.27932250000003,
+      "error": null,
+      "subtask_candidate_count": 4
+    },
+    {
+      "task": "task2",
+      "elapsed_wall_s": 68.28,
+      "status": "completed",
+      "passed": false,
+      "verification": "unverified",
+      "calls": 22,
+      "tokens": 99706,
+      "elapsed_s": 68.28003408299992,
+      "error": null,
+      "subtask_candidate_count": 4
+    }
+  ]
+}

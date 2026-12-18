@@ -31,7 +31,7 @@
     </aside>
     <main id="workspace" tabindex="-1">
       <section class="quick-start" aria-labelledby="quick-start-title">
-        <div><h2 id="quick-start-title">从目标到验收</h2><p>选择角色与 checks · 观察协作流 · 核对候选和独立 smoke</p><p id="demo-hint" class="section-caption">连接后按真实模式载入模板，仅预填，核对后再创建。</p></div>
+        <div><h2 id="quick-start-title">从目标到验收</h2><p>选择角色与 checks · 观察协作流 · 核对候选和独立 smoke</p><p id="demo-hint" class="section-caption">连接后按真实模式载入模板，仅预填，核对后再创建。</p><div id="quick-scenario-field" hidden><label for="quick-scenario" class="small-label">Mock 演示场景</label><select id="quick-scenario" aria-describedby="quick-scenario-hint" disabled></select><p id="quick-scenario-hint" class="section-caption">场景由后端提供；主动选择会打开新建窗口并预填草稿。</p></div></div>
         <button id="load-demo" class="secondary" type="button" aria-haspopup="dialog" aria-controls="create-dialog" disabled>载入演示任务</button>
       </section>
       <p id="selection-pending" class="form-note" role="status" hidden>正在同步新任务，任务记录尚未返回…</p>
@@ -61,7 +61,7 @@
     </main>
     <aside class="inspector" aria-label="角色与产物">
       <section aria-labelledby="roles-heading"><div class="section-heading"><h2 id="roles-heading">协作角色</h2><span class="eyebrow">TEAM</span></div><div id="role-roster"></div></section>
-      <section class="artifact-section" aria-labelledby="artifacts-heading"><div class="section-heading"><h2 id="artifacts-heading">候选产物</h2><span id="artifact-count" class="count">—</span></div><label for="artifact-role" class="small-label">按角色查看</label><select id="artifact-role"><option value="">全部角色</option></select><div id="artifact-list" class="artifact-list"></div><div id="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-title"></h3><button id="reload-artifact" class="quiet" type="button">重新读取</button></div><p id="artifact-state" class="muted" role="status"></p><pre id="artifact-content" tabindex="0" aria-label="产物纯文本预览"></pre></div><p class="section-caption">产物仅以纯文本预览；文件存在不代表通过验收。</p></section>
+      <section class="artifact-section" aria-labelledby="artifacts-heading"><div class="section-heading"><h2 id="artifacts-heading">候选产物</h2><span id="artifact-count" class="count">—</span></div><label for="artifact-role" class="small-label">按角色查看</label><select id="artifact-role"><option value="">全部角色</option></select><div id="artifact-list" class="artifact-list"></div><div id="artifact-preview" hidden><div class="section-heading"><h3 id="artifact-title"></h3><button id="reload-artifact" class="quiet" type="button">重新读取</button></div><p id="artifact-state" class="muted" role="status"></p><button id="download-artifact" class="secondary" type="button" disabled>下载当前预览文本</button><pre id="artifact-content" tabindex="0" aria-label="产物纯文本预览"></pre></div><p class="section-caption">产物仅以纯文本预览；文件存在不代表通过验收。</p></section>
       <details class="capabilities"><summary>服务能力与边界</summary><div id="capabilities"><p class="muted">等待服务数据…</p></div></details>
     </aside>
   </div>
@@ -70,32 +70,41 @@
     <form id="create-form">
       <fieldset id="create-fields">
         <div class="template-picker" role="group" aria-labelledby="template-label">
-          <span id="template-label" class="small-label">任务模板 · 任务和自动化均可使用</span>
-          <div class="button-row"><button id="template-blank" class="secondary" type="button">空白任务</button><button id="template-demo" class="secondary" type="button">双角色演示</button></div>
-          <p id="template-hint" class="section-caption" role="status">仅点击模板才会替换目标、角色和 checks；关闭窗口保留草稿。</p>
+          <span id="template-label" class="small-label">任务模板 · 空白与演示支持自动化，课程仅支持手动任务</span>
+          <input id="template-kind" type="hidden" value="blank">
+          <div class="button-row"><button id="template-blank" class="secondary" type="button" aria-pressed="true">空白任务</button><button id="template-demo" class="secondary" type="button" aria-pressed="false">双角色演示</button><button id="template-study" class="secondary" type="button" aria-pressed="false" aria-describedby="study-availability">课程复习助手</button></div>
+          <p id="study-availability" class="section-caption">课程模板仅支持 LIVE 手动任务；离线固定模型不能生成课程资料。</p>
+          <div id="create-scenario-field" hidden><label for="create-scenario" class="small-label">Mock 演示场景</label><select id="create-scenario" aria-describedby="template-hint" disabled></select></div>
+          <p id="template-hint" class="section-caption" role="status">仅主动选择场景或点击模板才会替换目标、角色、checks 和记忆；关闭窗口保留草稿。</p>
         </div>
         <div id="automation-name-field" hidden><label for="automation-name">自动化名称</label><input id="automation-name" maxlength="128" placeholder="例如：定期检查项目质量"></div>
         <label for="goal">任务目标</label><textarea id="goal" rows="5" maxlength="16384" required placeholder="描述希望完成的工作、约束和预期产物…"></textarea>
-        <fieldset class="recipient-field"><legend>参与角色 <span class="muted">至少选择一个</span></legend><div id="create-roles" class="role-options"></div></fieldset>
+        <div id="study-fields" hidden>
+          <label for="study-title">课程标题</label><input id="study-title" disabled aria-describedby="study-title-help" placeholder="例如：数据结构期末复习"><p id="study-title-help" class="section-caption">必填，最多 128 字符。</p>
+          <label for="study-materials">课程材料</label><textarea id="study-materials" rows="8" disabled aria-describedby="study-materials-help" placeholder="粘贴课程讲义、笔记或教材摘录，用空行分段…"></textarea><p id="study-materials-help" class="section-caption">必填，最多 16000 字符且 UTF-8 不超过 48000 字节，最多 200 个空行分段。宿主自动生成 M1:P001、M1:P002 等引用编号；课程目标最多 4000 字符，完整 JSON 请求最多 65536 字节。课程记忆关闭并禁用，仅使用所填课程材料。</p>
+          <label for="study-scope">复习范围</label><textarea id="study-scope" rows="3" disabled aria-describedby="study-scope-help" placeholder="例如：复习第 1–3 章，重点理解时间复杂度与树的遍历…"></textarea><p id="study-scope-help" class="section-caption">必填，最多 2000 字符。协调者提交 notes.md、questions.md、answers.md、open_questions.md，审阅者提交 review.md。宿主只检查提交完整性、引用编号与审阅快照一致性（smoke），不证明内容语义正确。</p>
+        </div>
+        <fieldset class="recipient-field"><legend>参与角色 <span id="create-roles-hint" class="muted">至少选择一个</span></legend><div id="create-roles" class="role-options"></div></fieldset>
         <div id="checks-field"><label for="job-checks">可选独立验收（JSON 数组）</label><textarea id="job-checks" rows="5" spellcheck="false" aria-describedby="checks-help" placeholder='[{"agent":"coder","path":"result.md","contains":"验收说明"}]'></textarea><p id="checks-help" class="section-caption">留空或 []：unverified。最多 16 项；agent 为角色标识，path 为安全平面 .md/.txt 文件名，contains 为非空且最多 1024 字符的词串。指定角色须明确提交该文件。宿主执行区分大小写的字面匹配开发验收（smoke），不是语义验收或官方评测。</p></div>
-        <label id="memory-field" class="check-label"><input id="memory-enabled" type="checkbox" checked>允许使用角色记忆（以服务配置为准）</label>
+        <label id="memory-field" class="check-label"><input id="memory-enabled" type="checkbox" checked>允许使用角色记忆（以服务配置为准）</label><p id="memory-hint" class="section-caption" hidden></p>
         <div id="automation-fields" hidden><label for="interval">执行间隔（秒）</label><input id="interval" type="number" min="60" max="31536000" step="1" value="3600"><p class="section-caption">至少 60 秒；自动化任务默认请求使用记忆。每次运行独立执行上方 checks；留空则保持 unverified。</p><label class="check-label"><input id="automation-enabled" type="checkbox">创建后启用周期执行</label><p class="section-caption">默认暂停；可先“运行一次”核对结果。启用后等待首个间隔，暂停不终止已入队任务。</p></div>
         <p id="create-mode" class="form-note"></p>
         <p id="create-error" class="inline-error" role="alert" hidden></p>
-        <div class="dialog-footer"><button id="create-submit" class="primary" type="submit">创建任务</button></div>
+        <div class="dialog-footer"><div class="button-row"><button id="create-reset" class="secondary" type="reset">重置草稿</button><button id="create-submit" class="primary" type="submit">创建任务</button></div></div>
       </fieldset>
     </form>
   </dialog>
   <dialog id="guide-dialog" class="guide-dialog" aria-labelledby="guide-title">
     <div class="dialog-heading"><div><span class="eyebrow">OPERATOR NOTES</span><h2 id="guide-title">使用指南</h2></div><form method="dialog"><button class="quiet" autofocus>关闭</button></form></div>
     <p class="guide-intro">先完成一次可核对的文本协作，再按需要增加任务。页面只展示后端返回的状态与证据。</p>
+    <p><strong>完整 SHOWCASE：</strong><code>python -m mas.web --root runs/web-showcase --port 8874 --showcase --seconds 1800 --approval-timeout 600 --memory-root runs/showcase-memory</code>。点击“载入演示任务”后创建，回答需求，再审批两次开发测试、一次审查测试和一次模拟发布。模型、搜索、测试和发布响应固定模拟；文件、调度、人工回应、权限、预算与字面验收真实执行。单会话串行。场景选择还包含验收失败、权限拦截、预算耗尽、自动化；输入 no 可观察拒绝。预算场景限3次调用。等待时可向 reviewer 发运行中消息；结束后可创建新预算的后续任务。</p>
     <ol class="guide-steps">
       <li><h3>启动服务，确认真实模式</h3><p>在项目根目录准备好 Python 依赖与 runs 父目录，使用独立运行目录启动离线服务：</p><pre><code>python -m mas.web --root runs/web-offline-guide --port 8873 --no-memory</code></pre><p>使用 HKGAI 时，由宿主准备私有配置文件；将路径占位符替换为实际路径，不在目标或页面中填写密钥：</p><pre><code>python -m mas.web --root runs/web-live-guide --port 8873 --allow-live --env-file /absolute/path/.env --no-memory</code></pre><p>按终端实际输出的地址打开页面，不直接打开 HTML。端口占用时先核对实例或更换端口与运行目录。顶部以服务返回的离线 / LIVE 模式为准；离线仅生成固定候选，LIVE 可能消耗模型额度。</p></li>
-      <li><h3>选择目标与参与角色</h3><p>点击“载入演示任务”预填目标、角色和 checks，核对后手动创建。离线只选 coordinator，固定生成 result.md，检查“离线”。LIVE 选择 coordinator + reviewer，分别提交包含 DEMO_READY 的 final.md 与包含 REVIEW_READY 的 review.md。任务和自动化创建窗口都可选模板。</p></li>
+      <li><h3>选择目标与参与角色</h3><p>点击“载入演示任务”预填目标、角色和 checks，核对后手动创建。离线只选 coordinator，固定生成 result.md，检查“离线”。LIVE 选择 coordinator + reviewer，分别提交包含 DEMO_READY 的 final.md 与包含 REVIEW_READY 的 review.md。空白和演示模板支持任务与自动化。课程复习助手仅支持 LIVE 手动任务，填写课程标题、材料和范围后创建，初始接收者固定为 coordinator；课程草稿与自动化草稿独立保存。</p></li>
       <li><h3>观察分派与委派</h3><p>在协作流展开事件字段，区分 message（消息）、dispatch（分派）与 delegation（委派）。双角色模板要求协调者用 message 给 reviewer 发送完整计划，不用 delegate；双方各自 fs_write 并 finish 提交，不搜索、不执行代码、不发布。消息入队不等于已处理；本模板不应出现委派，其他任务的委派按实际事件核对。</p></li>
       <li><h3>分别检查候选与独立 smoke</h3><p>按角色预览文件，对照实际消息、提交记录与验收字段。completed 只表示候选完成；reviewer 参与不代表 verified。checks 仅对指定角色明确提交的文件做区分大小写的字面匹配。verified、passed=true 与 scope=smoke 表示配置的文本检查通过，不证明语义正确、代码运行或官方评测通过；无 checks 默认 unverified。</p></li>
-      <li><h3>手动运行、暂停 automation</h3><p>新建自动化默认暂停，可使用相同模板和 checks。创建后点“运行一次”生成独立任务；启用才开始周期调度，每次运行独立执行保存的 checks。暂停只停止未来周期触发，已排队任务继续；同一自动化有活动任务时不能重复运行。自动化默认请求记忆，实际以服务配置为准。</p></li>
-      <li><h3>用新预算发起 followup</h3><p>结束任务在上下文仍可用时显示“创建后续任务”。它创建新 ID、新会话、新预算和新工作区，只带入所选角色已提交的文本摘录，可能截断；不继承 checks 或审批，默认 unverified。需要验收时另建任务并显式填写 checks。</p></li>
+      <li><h3>手动运行、暂停 automation</h3><p>新建自动化默认暂停，可使用空白或演示模板和 checks；课程模板不支持自动化。创建后点“运行一次”生成独立任务；启用才开始周期调度，每次运行独立执行保存的 checks。暂停只停止未来周期触发，已排队任务继续；同一自动化有活动任务时不能重复运行。自动化默认请求记忆，实际以服务配置为准。</p></li>
+      <li><h3>用新预算发起 followup</h3><p>结束任务在上下文仍可用时显示“创建后续任务”。它创建新 ID、新会话、新预算和新工作区，只带入所选角色已提交的文本摘录，可能截断；不继承 checks、审批、完整课程材料或课程契约，默认 unverified。需要课程产物与结构/引用/快照 smoke 时，请新建课程复习任务并重新填写材料；普通任务需要验收时显式填写 checks。</p></li>
     </ol>
     <p class="guide-reference">完整启动配置、主委派演示、审批与故障排查见仓库文件 <code>docs/OPERATOR_GUIDE.md</code>。</p>
   </dialog>

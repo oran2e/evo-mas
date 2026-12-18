@@ -14,6 +14,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from mas.platform_tools import _safe_name
+from mas.study import validate_study
 
 ROLES = ("coordinator", "researcher", "coder", "reviewer")
 ACTIVE = frozenset({"queued", "running", "waiting_human", "waiting_approval"})
@@ -68,12 +69,21 @@ def job_checks(value):
 
 def job_input(value):
     expected = ("goal", "recipients", "memory_enabled")
-    fields(value, (*expected, "checks") if type(value) is dict and "checks" in value else expected)
+    optional = tuple(key for key in ("checks", "study") if type(value) is dict and key in value)
+    fields(value, (*expected, *optional))
     job_checks(value.get("checks", []))
     text(value["goal"])
     recipients(value["recipients"])
     if type(value["memory_enabled"]) is not bool:
         raise QueueError("INVALID_MEMORY_FLAG")
+    if "study" in value:
+        try:
+            validate_study(value["study"])
+        except ValueError:
+            raise QueueError("INVALID_STUDY") from None
+        if value["recipients"] != ["coordinator"]:
+            raise QueueError("INVALID_STUDY_RECIPIENTS")
+        text(value["goal"], 4000)
 
 
 def automation_input(value):
@@ -196,9 +206,12 @@ class AutomationStore:
         job_ids, active_automations = set(), set()
         for job in data["jobs"]:
             expected = ("id", "goal", "recipients", "memory_enabled", "automation_id", "status", "created_at")
-            fields(job, (*expected, "checks") if type(job) is dict and "checks" in job else expected)
+            optional = tuple(key for key in ("checks", "study") if type(job) is dict and key in job)
+            fields(job, (*expected, *optional))
             job_input({k: v for k, v in job.items()
-                       if k in ("goal", "recipients", "memory_enabled", "checks")})
+                       if k in ("goal", "recipients", "memory_enabled", "checks", "study")})
+            if "study" in job and job["automation_id"] is not None:
+                raise QueueError("INVALID_STUDY_AUTOMATION")
             _identity(job["id"])
             _timestamp(job["created_at"])
             if job["id"] in job_ids or type(job["status"]) is not str or job["status"] not in ACTIVE | TERMINAL:

@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import pytest
+
 from bench import runner, splits
 from mas.llm import FakeLLM
 

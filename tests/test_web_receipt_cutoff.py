@@ -87,6 +87,55 @@ def test_cutoff_drains_only_preaccepted_fifo(rig, count):
     assert rig.job.inbox.closed and not rig.app.running
 
 
+@pytest.mark.parametrize("count", [1, 64])
+def test_tail_limit_rejects_internal_refill(rig, count):
+    for index in range(count):
+        rig.enqueue(str(index))
+
+    def send(text, recipients):
+        rig.sent.append(text)
+        # Unsupported internal mutation simulates a broken callback, not message().
+        rig.job.messages.put_nowait({"text": "internal", "recipients": recipients})
+        if len(rig.sent) > count:
+            raise AssertionError("tail processed beyond the receipt cutoff count")
+        return {"result": rig.result}
+
+    rig.session.post_message = send
+    rig.app._work(rig.record, rig.job)
+    assert len(rig.sent) == count
+    assert rig.job.result["status"] == "failed"
+    assert rig.job.result["error"] == "JOB_FAILED"
+    assert rig.job.result["pending_message_count"] == count
+    assert rig.job.result["message_delivery_unknown_count"] == 0
+    assert rig.job.inbox.closed and not rig.app.running
+
+
+@pytest.mark.parametrize("status", ["completed", "failed"])
+def test_tail_commits_last_result_after_budget_expires(rig, monkeypatch, status):
+    budget = SimpleNamespace(remaining_seconds=10)
+    monkeypatch.setattr("mas.web.Budget", lambda *a: budget)
+    rig.enqueue()
+    last = {"status": status, "passed": False, "calls": 1}
+    commits = []
+    original = rig.app.store.status
+
+    def commit(identity, state):
+        commits.append(state)
+        original(identity, state)
+
+    def send(*args):
+        budget.remaining_seconds = 0
+        return {"result": last}
+
+    rig.app.store.status = commit
+    rig.session.post_message = send
+    rig.app._work(rig.record, rig.job)
+    assert rig.job.result == {**last, "pending_message_count": 0,
+                              "message_delivery_unknown_count": 0}
+    assert commits == [status]
+    assert rig.job.inbox.closed and not rig.app.running
+
+
 @pytest.mark.parametrize("failure", ["returned", "run_exception", "post_exception"])
 def test_cutoff_failure_keeps_unprocessed_tail(rig, failure):
     for index in range(3):

@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
+
 from mas.approval import HostApprovals
 from mas.execution import DockerExecutor, ExecutionError, ExecutionResult
 from mas.platform_tools import (
@@ -54,7 +55,7 @@ def test_files_roundtrip_and_legacy_unchanged(workspace):
 
 
 @pytest.mark.parametrize("path", [
-    "../outside.txt", "/tmp/outside.txt", "/Users/outside.py", "/home/outside.py",
+    "../outside.txt", "/tmp/outside.txt", "/Users/outside.py", "/home/outside.py",  # robustness-purpose: R8 rejected-input workspace-absolute-path-rejected
     "sub/a.py", "sub\\a.py", "C:a.py",
     ".hidden.txt", ".env", ".env.txt", "credentials.txt", "my-secrets.md",
     "api_key.py", "id_rsa.txt", "private_key.md", "auth.txt", "script.sh",
@@ -220,7 +221,7 @@ def test_bad_backend_results(source, value):
 
 def test_backend_errors_do_not_leak(source):
     def explode(*args):
-        raise RuntimeError("/Users/private/secret: do not expose")
+        raise RuntimeError("/Users/private/secret: do not expose")  # robustness-purpose: R8 redaction-canary backend-exception-redacted
     tools = WorkspaceTools(source, python_executor=explode, search=explode, publisher=explode)
     for name, args in (
         ("python_run", {"path": "main.py"}), ("web_search", {"query": "Python"}),
@@ -230,7 +231,7 @@ def test_backend_errors_do_not_leak(source):
         assert result["ok"] is False and result["stdout"] == ""
         assert result["stderr"] == "BACKEND_ERROR"
     tools = WorkspaceTools(source, python_executor=lambda *_: {
-        "ok": False, "stdout": "program output", "stderr": "/Users/private/secret",
+        "ok": False, "stdout": "program output", "stderr": "/Users/private/secret",  # robustness-purpose: R8 redaction-canary backend-stderr-redacted
     })
     assert tools.dispatch("python_run", {"path": "main.py"}) == {
         "ok": False, "stdout": "program output", "stderr": "BACKEND_FAILED",

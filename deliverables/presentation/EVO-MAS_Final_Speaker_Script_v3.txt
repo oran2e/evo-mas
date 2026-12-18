@@ -1,0 +1,52 @@
+EVO-MAS | Five-minute final presentation + live demo (v3)
+
+Timing: slides 0:00-3:20 | demo 3:20-5:00 | reflection 5:00-5:40
+If the clock runs late, cut the demo to the first two approvals (one minute).
+
+Two windows ready before you start:
+  1. http://127.0.0.1:8874  - showcase demo (scripted model, real host)
+  2. task10-replay.html     - the in-class run, frozen and readable offline
+Say nothing about either until slide 5.
+
+SLIDE 1 - EVO-MAS (15s)
+This is EVO-MAS. Four roles, one session. I will spend one minute on how it works, two on results, then show you the running system.
+
+SLIDE 2 - Method - System Design (55s)
+Three layers. A task enters from the web UI or the CLI, goes into a private queue, and one worker opens one collaboration session. Inside, the coordinator delegates to a coder who writes files, a reviewer who checks them independently, and a researcher who can retrieve information. All four use the same HKGAI model; only the prompt, the context and the tool permissions differ. Roles run one at a time and share one budget, so every file has one author and one reviewer.
+
+SLIDE 3 - Method - Collaboration (45s)
+Follow the picture. Files move down the arrows: a role submits an artifact, the host copies it to a real hashed path, and the next role receives that path instead of guessing a folder. Two steps - running the test, and accepting the review - are dashed gold: they stop until a human approves. On the right, each role keeps its own JSON memory; nothing is shared unless we deliberately point them at the same store.
+
+SLIDE 4 - Mid-test Results (45s)
+Six runs across three scenarios, two tasks each, four roles each. All six completed, no runtime error: 111 calls, about 612 thousand tokens, 443 seconds. Token cost tracks output length, not the number of rounds - the semiconductor deck and the fact-check cost the most, the newsroom piece the least. The line I want you to keep: in the fact-check task the reviewer refused to clear the claim, thirteen of thirteen claims unverified, and wrote "not publishable as-is". Missing evidence, not negative evidence.
+
+SLIDE 5 - In-class Test Results (45s)
+Then we ran the actual in-class task - Task 10, campus clinic costs, four newsroom roles, mock fee list only, no web, no code. It finished in one hundred and eight seconds, twenty calls, and it produced the briefing, the fee table, the social post and the fact-check. The catch is on the right: the mock FAQ says visiting is free, the mock fee list charges sixty dollars, and the fact-checker flagged the contradiction instead of quietly picking one. That is the whole point of the fourth role.
+
+SLIDE 6 - Reflection (40s)
+What worked: explicit handoff and independent review held in every run. What did not: an early run hit the turn limit because one role wrote a file in sixteen pieces; and reusing a finished session for the next task produced nothing. We fixed both - write each file in one pass, and start follow-ups in a new session with a bounded excerpt. Next: repeat under the same budget and compare single agent, multi-agent and memory. Thank you.
+
+DEMO - 1 min 40 s (browser window 1)
+[Open http://127.0.0.1:8874]
+One line before I click. The model, the search, the tests and the git call are scripted. Everything the host does - scheduling, files, approvals, budget, verification - is real.
+[Scenario: full -> load demo task -> create]
+One goal, four roles, two checks.
+[Answer the clarification card]
+Before writing anything, the coordinator stops and asks me a question. The agent does not guess.
+[Approve the first python request]
+Every sensitive action stops for approval, bound to this exact script. The first run fails - that is the point.
+[Approve the second python request]
+The coder rewrites it and asks again. Now it passes.
+[Approve the reviewer request, then the git request]
+The reviewer re-runs the test on its own, then the coordinator asks to publish.
+[Open final.md]
+The host checks the final file for the marker and marks it verified - scope smoke. If I had typed no at any approval, the file would read blocked. A model saying done never counts as done here.
+
+FALLBACK - 20 s (browser window 2)
+If the live demo stalls, switch to task10-replay.html and say: this is the in-class run, recorded at run time - same four roles, same files, same numbers. Everything on this page is a file the agents actually wrote.
+
+NOT SPOKEN - answers if asked
+- Why one model for four roles: the assignment scores orchestration, not model diversity. Roles differ by prompt, context and tool allowlist, which is what the host enforces.
+- Is the demo real: the host layer is. Model, search, python and git responses are fixed strings; no script runs and nothing is pushed.
+- Was the in-class task graded: no. Smoke checks only confirm two files exist and contain the word MOCK. They never grade the writing.
+- What does "verified" mean: a literal substring match on a file a named role submitted. Scope is smoke, not semantics.

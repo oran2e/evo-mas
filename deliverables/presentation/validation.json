@@ -1,0 +1,232 @@
+{
+  "slides": 12,
+  "notes": 12,
+  "note_matches": 12,
+  "logos": 12,
+  "outside": [],
+  "text_overlaps": [],
+  "pages": [
+    {
+      "page": 1,
+      "text_count": 6,
+      "texts": [
+        "FINAL PROJECT PRESENTATION",
+        "EVO-MAS",
+        "Evolutionary Multi-AgentCollaboration System",
+        "多 Agent 协作系统：设计、实现与评测",
+        "Zhang Zicheng  |  21320881",
+        "The Hong Kong University of Science and Technology"
+      ]
+    },
+    {
+      "page": 2,
+      "text_count": 11,
+      "texts": [
+        "01",
+        "项目目标与课程要求",
+        "协作",
+        "角色通信、任务分解与委派",
+        "行动",
+        "文件操作、检索、代码执行与 Git 发布",
+        "记忆",
+        "独立记录经验，在后续任务中检索复用",
+        "研究问题：在相同预算下，协作与记忆是否改善任务完成率？",
+        "依据：用户提供的 Final Project Specification",
+        "02 / 12"
+      ]
+    },
+    {
+      "page": 3,
+      "text_count": 16,
+      "texts": [
+        "02",
+        "系统架构",
+        "Web / CLI",
+        "→",
+        "Queue / Worker",
+        "→",
+        "Session",
+        "编排层",
+        "Coordinator  →  Coder / Reviewer / Researcher",
+        "资源层",
+        "受限工具",
+        "角色工作区",
+        "独立记忆",
+        "共享 HKGAI 后端；宿主统一控制权限、预算与任务状态。",
+        "依据：项目课程审计；CollaborationSession 与 Web/worker 设计",
+        "03 / 12"
+      ]
+    },
+    {
+      "page": 4,
+      "text_count": 16,
+      "texts": [
+        "03",
+        "多 Agent 如何协作",
+        "Coordinator分解任务",
+        "→",
+        "Coder实现与测试",
+        "→",
+        "Reviewer源码审阅",
+        "→",
+        "Coordinator汇总结果",
+        "Researcher",
+        "需要资料时，按工具权限执行检索",
+        "运行约束",
+        "同一 session 串行；不同 job 可并发",
+        "角色差异：提示、上下文、权限；不是四个不同模型。",
+        "EVO-MAS | Final Project",
+        "04 / 12"
+      ]
+    },
+    {
+      "page": 5,
+      "text_count": 14,
+      "texts": [
+        "04",
+        "文件交接与工具集成",
+        "交接依据：宿主返回的真实文件映射",
+        "solution.pytests.py",
+        "→",
+        "mapping.path",
+        "→",
+        "Reviewer",
+        "文件与检索",
+        "受限文件 CRUD；固定百科检索",
+        "执行与发布",
+        "Python / Git 工具已实现，完整验收仍需补齐",
+        "依据：finish.artifact/files、delegate.files；项目课程审计",
+        "05 / 12"
+      ]
+    },
+    {
+      "page": 6,
+      "text_count": 17,
+      "texts": [
+        "05",
+        "Human-in-the-Loop 与受控执行",
+        "输入快照",
+        "→",
+        "人工审批",
+        "→",
+        "受控执行",
+        "→",
+        "结果记录",
+        "静态审阅",
+        "对源码提出意见",
+        "文本 checks",
+        "检查交付文本是否包含指定内容",
+        "真实执行",
+        "保存输出与退出码；授权绑定当前输入哈希",
+        "EVO-MAS | Final Project",
+        "06 / 12"
+      ]
+    },
+    {
+      "page": 7,
+      "text_count": 13,
+      "texts": [
+        "06",
+        "独立记忆与经验复用",
+        "任务记录成功 / 失败",
+        "→",
+        "每角色 JSON独立存储",
+        "→",
+        "关键词检索后续任务引用",
+        "当前实现",
+        "经验记录与检索；不是模型参数训练",
+        "验证问题",
+        "是否改善未见任务？收益是否覆盖额外成本？",
+        "依据：mas/memory/store.py；记忆效果尚待受控实验",
+        "07 / 12"
+      ]
+    },
+    {
+      "page": 8,
+      "text_count": 10,
+      "texts": [
+        "07",
+        "Demo 任务：Unicode 文本归一化",
+        "normalize_text(text: str) → str",
+        "NFKC   →   casefold   →   空白折叠",
+        "预期例子",
+        "“  ＡＢＣ   Straße  ”  →  “abc strasse”",
+        "边界案例",
+        "空字符串 / 全空白 / 混合空白全角字符 / Unicode 大小写 / 中文词间空格",
+        "任务契约与预期输出；不作为已通过测试的证据",
+        "08 / 12"
+      ]
+    },
+    {
+      "page": 9,
+      "text_count": 13,
+      "texts": [
+        "08",
+        "Demo 演示流程",
+        "01  创建任务",
+        "确认模式，提交目标与 checks",
+        "02  查看协作",
+        "观察任务状态，打开交付文件与真实映射",
+        "03  核对检查",
+        "查看审阅意见，解释文本 checks 的范围",
+        "04  查看执行",
+        "获批后查看输出与退出码；无记录则标明待验证",
+        "离线模式演示工作流；历史运行记录单独展示。",
+        "EVO-MAS | Final Project",
+        "09 / 12"
+      ]
+    },
+    {
+      "page": 10,
+      "text_count": 11,
+      "texts": [
+        "09",
+        "已有验证结果",
+        "历史 Web 任务",
+        "5 calls · 14,418 tokens · 约 17 秒2 次 dispatch；文本 smoke 通过",
+        "另一历史运行",
+        "Docker returncode = 0stdout: both tests passed",
+        "离线工程测试",
+        "2194 passed · 4 skipped2026-11-24 本地工作树记录",
+        "这些记录来自不同范围，不能合并为当前任务的完整通过证据。",
+        "来源：既有 Web/Docker 记录；2026-11-24 课程交付审计（未在本轮重跑）",
+        "10 / 12"
+      ]
+    },
+    {
+      "page": 11,
+      "text_count": 12,
+      "texts": [
+        "10",
+        "评测设计与待完成实验",
+        "Single",
+        "单 Agent；固定任务、评分器与预算",
+        "Multi",
+        "多 Agent；使用相同预算上限",
+        "Multi + Memory",
+        "独立训练与评测；记忆训练成本另计",
+        "指标：任务完成率、总耗时、实际 tokens、失败与波动",
+        "每种模式计划至少重复 3 次；官方闭集结果仍待完成。",
+        "实验计划，不是已取得的性能结果；课程要求：完成率与执行时间",
+        "11 / 12"
+      ]
+    },
+    {
+      "page": 12,
+      "text_count": 11,
+      "texts": [
+        "11",
+        "总结与当前不足",
+        "已实现",
+        "角色委派、文件交接、工具权限、人工审批与独立记忆",
+        "待补证据",
+        "当前任务完整执行、真实 Git 发布、协商与隔离边界",
+        "待完成实验",
+        "官方闭集评测、记忆收益与失败分析",
+        "Thank you  /  Q&A",
+        "EVO-MAS | Final Project",
+        "12 / 12"
+      ]
+    }
+  ]
+}

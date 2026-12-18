@@ -5,12 +5,12 @@ snapshot verification, freshness proof, UI integration, or gate approval occurs.
 Only fixed logical members are read. Payloads are opaque bytes, not report schemas.
 """
 import argparse
-from contextlib import ExitStack
 import hashlib
 import json
 import os
 import re
 import stat
+from contextlib import ExitStack
 
 MAX_SIDECAR_BYTES = 16 * 1024
 MAX_FILE_BYTES = 16 * 1024 * 1024

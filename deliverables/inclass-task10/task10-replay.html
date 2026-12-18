@@ -1,0 +1,176 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>Task 10 · Campus Clinic Cost Briefing</title>
+<style>
+:root{--navy:#123E73;--blue:#1A5AA9;--pale:#EAF3FC;--ink:#15283E;--muted:#5B7CA6;--gold:#C8862B;--line:#E1EDF8}
+*{box-sizing:border-box}
+body{margin:0;background:#F7FAFD;color:var(--ink);font:15px/1.62 -apple-system,"Segoe UI",Helvetica,Arial,sans-serif}
+header{background:var(--navy);color:#fff;padding:26px 40px 22px}
+header h1{margin:0 0 6px;font-size:25px;font-weight:600;letter-spacing:.2px}
+header p{margin:0;color:#BBD3EC;font-size:13px}
+.stats{display:flex;gap:34px;margin-top:18px;flex-wrap:wrap}
+.stat b{display:block;font-size:21px;color:#fff;font-weight:600}
+.stat span{font-size:11px;letter-spacing:.9px;text-transform:uppercase;color:#9DBEDF}
+main{max-width:1120px;margin:0 auto;padding:26px 40px 60px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+@media(max-width:900px){.grid{grid-template-columns:1fr}}
+section{background:#fff;border:1px solid var(--line);border-radius:6px;padding:20px 22px;margin-bottom:20px}
+section>h2{margin:0 0 4px;font-size:15px;color:var(--navy);font-weight:600}
+.role{font-size:11px;letter-spacing:.7px;text-transform:uppercase;color:var(--muted);margin-bottom:14px}
+h3{font-size:14.5px;color:var(--navy);margin:18px 0 6px}
+h4{font-size:13.5px;color:var(--navy);margin:14px 0 4px}
+p{margin:8px 0}
+ul{margin:8px 0 8px 18px;padding:0}
+li{margin:4px 0}
+table{width:100%;border-collapse:collapse;margin:10px 0;font-size:12.6px}
+th{background:var(--pale);color:var(--navy);text-align:left;padding:7px 9px;font-weight:600;border-bottom:1px solid #CFE0F1}
+td{padding:6px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+code{background:#F2F7FC;padding:1px 4px;border-radius:3px;font-size:12px}
+blockquote{margin:10px 0;padding:10px 14px;background:#FFF8EC;border-left:3px solid var(--gold);font-size:13.5px;color:#6B4E1E}
+.flow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:4px 0 18px}
+.node{background:var(--pale);border:1px solid #C9DDF1;border-radius:5px;padding:8px 13px;font-size:12.5px;color:var(--navy)}
+.node small{display:block;color:var(--muted);font-size:10.5px;letter-spacing:.4px;text-transform:uppercase}
+.arrow{color:#9DBEDF;font-size:15px}
+.note{font-size:12px;color:var(--muted);margin-top:10px}
+footer{max-width:1120px;margin:0 auto;padding:0 40px 50px;font-size:11.5px;color:var(--muted)}
+</style></head><body>
+<header>
+  <h1>Task 10 — Campus Clinic Cost Briefing</h1>
+  <p>In-class test run · four newsroom roles · mock fee materials only · 25 Nov 2026</p>
+  <div class="stats">
+    <div class="stat"><b>4</b><span>roles</span></div>
+    <div class="stat"><b>20</b><span>model calls</span></div>
+    <div class="stat"><b>102,654</b><span>tokens</span></div>
+    <div class="stat"><b>108 s</b><span>wall time</span></div>
+    <div class="stat"><b>verified</b><span>smoke checks</span></div>
+  </div>
+</header>
+<main>
+  <section>
+    <h2>Run order</h2>
+    <div class="role">host-scheduled, one role at a time, shared budget</div>
+    <div class="flow">
+      <div class="node"><small>chief_editor</small>coordinator</div><span class="arrow">→</span>
+      <div class="node"><small>reporter</small>coder · briefing.md</div><span class="arrow">→</span>
+      <div class="node"><small>editor</small>researcher · social_post.md</div><span class="arrow">→</span>
+      <div class="node"><small>fact_checker</small>reviewer · factcheck.md</div><span class="arrow">→</span>
+      <div class="node"><small>chief_editor</small>final.md</div>
+    </div>
+    <p class="note">Three <code>fs_write</code> attempts were rejected with INVALID_ARGUMENTS and retried by the agent; every file that counts was written in one call. No web search, no python, no git.</p>
+  </section>
+  <div class="grid">
+    <section><h2>Briefing</h2><div class="role">reporter → coordinator handoff</div><h2>Campus Clinic Cost Briefing for New Students</h2>
+<p><strong>Important notice: this is a MOCK briefing.</strong> Everything below is drawn only from the mock materials used for this practice exercise. The figures are placeholders and are <strong>NOT published or final fees</strong>. Treat every number as illustrative only, and check the official Health Service pages before you rely on anything here.</p>
+<h3>Who appears to be covered</h3>
+<p>The mock fee list divides charges by enrolment status: full-time students pay a lower consultation rate than part-time students. The mock insurance summary states that full-time local students and full-time non-local students are enrolled automatically in the student medical insurance plan. Exchange students are not enrolled and must hold their own insurance. Part-time students are not named in the automatic enrolment, so their insurance position cannot be confirmed from these materials. In short: coverage looks clearest for full-time students, unclear for part-time students, and absent for exchange students.</p>
+<h3>What a visit may cost (mock figures)</h3>
+<table><thead><tr><th>Item</th><th>Mock fee / note</th></tr></thead><tbody><tr><td>Doctor consultation – full-time student</td><td>HKD 60</td></tr><tr><td>Doctor consultation – part-time student</td><td>HKD 250</td></tr><tr><td>Basic medicines, up to 3 days</td><td>Included in the consultation fee</td></tr><tr><td>Other medicines</td><td>Charged at cost (80% reimbursable under the mock plan, up to HKD 2,000 per academic year)</td></tr><tr><td>Laboratory tests</td><td>Charged at cost, &quot;from HKD 150&quot; (80% reimbursable, same annual cap)</td></tr><tr><td>Dental</td><td>Not stated – mock notice says &quot;will be announced shortly&quot;</td></tr><tr><td>Physiotherapy</td><td>Not stated – mock notice says &quot;will be announced shortly&quot;</td></tr></tbody></table>
+<p>Under the mock insurance summary, the plan reimburses 80% of charges for other medicines and laboratory tests only, capped at HKD 2,000 per academic year, with claims due within 90 days of the charge.</p>
+<h3>What a new student still cannot tell from these materials</h3>
+<ul>
+<li>The dental and physiotherapy fees, which the mock notice says will be announced later.</li>
+<li>The real cost of &quot;other medicines&quot; and laboratory tests: &quot;at cost&quot; and &quot;from HKD 150&quot; give no upper limit, so a single visit could in principle run well above the headline consultation fee.</li>
+<li>Whether the consultation fee itself is reimbursable, since the mock plan mentions only medicines and tests.</li>
+<li>Whether part-time students have any insurance cover at all, and where they would claim.</li>
+<li>How long &quot;at cost&quot; charges can run before reaching the HKD 2,000 annual cap.</li>
+<li>The exact claims process, documentation, and approved providers required within the 90-day window.</li>
+</ul>
+<h3>One contradiction to note</h3>
+<p>The mock FAQ page (dated 2023) says that visiting the Health Service is free for students, while the mock fee list clearly charges a consultation fee. Because the FAQ is older and offers no explanation, its &quot;free&quot; claim should be treated cautiously rather than as current fact. Read together, the mock materials suggest a modest consultation charge rather than a fully free service, but that reading itself is not confirmed anywhere in these documents.</p></section>
+    <section><h2>Social post</h2><div class="role">editor</div><p>Heading to the campus health service? Before you go, check a few things. Note: these are MOCK materials, not published fees. Consultation costs HKD 60 for full-time students, HKD 250 for part-time, so confirm your status first. Full-time local and non-local students are auto-enrolled in the insurance plan, which reimburses 80% of other medicine and lab charges, up to HKD 2,000 a year. Keep receipts and claim within 90 days. Exchange students must hold their own insurance. Dental and physiotherapy fees are not yet announced. One mock FAQ says visits are free — worth checking.</p></section>
+  </div>
+  <section><h2>Fact-check</h2><div class="role">fact_checker · the part worth showing</div><h2>Fact-Check of the Campus Clinic Cost Briefing</h2>
+<p><strong>Status: MOCK materials only.</strong> This fact-check was produced without web access, without</p>
+<p>Python, and without git. All source documents are labelled MOCK above; every figure below is</p>
+<p>an illustrative placeholder and is <strong>NOT a published or final fee</strong>. Nothing here should be</p>
+<p>quoted as an official Health Service charge.</p>
+<h3>1. Figure-by-figure check against MOCK 1-4</h3>
+<table><thead><tr><th>Claim in briefing</th><th>Source stated</th><th>Supported?</th></tr></thead><tbody><tr><td>Doctor consultation HKD 60 (full-time)</td><td>MOCK 1</td><td>SUPPORTED</td></tr><tr><td>Doctor consultation HKD 250 (part-time)</td><td>MOCK 1</td><td>SUPPORTED</td></tr><tr><td>Basic medicines up to 3 days included in consultation fee</td><td>MOCK 1</td><td>SUPPORTED</td></tr><tr><td>Other medicines charged at cost</td><td>MOCK 1</td><td>SUPPORTED</td></tr><tr><td>Laboratory tests charged at cost, &quot;from HKD 150&quot;</td><td>MOCK 1</td><td>SUPPORTED (note wording &quot;from&quot;)</td></tr><tr><td>Full-time local and non-local students enrolled automatically</td><td>MOCK 2</td><td>SUPPORTED</td></tr><tr><td>Plan reimburses 80% of other-medicine and lab-test charges</td><td>MOCK 2</td><td>SUPPORTED</td></tr><tr><td>Annual cap HKD 2,000 per academic year</td><td>MOCK 2</td><td>SUPPORTED</td></tr><tr><td>Claims within 90 days</td><td>MOCK 2</td><td>SUPPORTED</td></tr><tr><td>Exchange students not enrolled, must hold own insurance</td><td>MOCK 2</td><td>SUPPORTED</td></tr><tr><td>&quot;Visiting the Health Service is free for students&quot; (2023)</td><td>MOCK 3</td><td>SUPPORTED as a quote, but CONTRADICTED (see §2)</td></tr><tr><td>Dental fees 2026-27 to be announced</td><td>MOCK 4</td><td>SUPPORTED</td></tr><tr><td>Physiotherapy fees 2026-27 to be announced</td><td>MOCK 4</td><td>SUPPORTED</td></tr></tbody></table>
+<p>All numbers the briefing attributes to a specific MOCK document reproduce that document</p>
+<p>accurately on the face of the supplied text. No invented figures were found.</p>
+<h3>2. Contradictions flagged</h3>
+<p>1. <strong>MOCK 3 vs MOCK 1 (primary contradiction).</strong> MOCK 3 (FAQ, last updated 2023) states</p>
+<p>   visiting the Health Service is &quot;free for students.&quot; MOCK 1 (fee list, 2026-27) charges</p>
+<p>   HKD 60 / HKD 250 for a doctor consultation. A service cannot be both unqualifiedly free</p>
+<p>   and subject to a consultation charge. MOCK 3 is older and silent on enrolment status,</p>
+<p>   so its &quot;free&quot; wording is unreliable. The briefing correctly flags this and does not</p>
+<p>   treat &quot;free&quot; as current fact. VERDICT on this point: contradiction correctly identified.</p>
+<p>2. <strong>Scope contradiction within MOCK 2 vs MOCK 1.</strong> MOCK 2 reimburses only &quot;other</p>
+<p>   medicines and laboratory tests&quot; - it does NOT mention the consultation fee. The mock</p>
+<p>   plan therefore gives no basis to claim the consultation charge is refundable. The</p>
+<p>   briefing handles this correctly by listing it as unverifiable.</p>
+<h3>3. Claims that stay unverifiable from MOCK 1-4</h3>
+<ul>
+<li>Whether the consultation fee itself is reimbursable under MOCK 2 (MOCK 2 lists only</li>
+</ul>
+<p>  medicines and tests).</p>
+<ul>
+<li>Dental and physiotherapy 2026-27 fees: MOCK 4 explicitly defers these (&quot;will be</li>
+</ul>
+<p>  announced shortly&quot;).</p>
+<ul>
+<li>The true magnitude of &quot;at cost&quot; medicine charges and lab tests: MOCK 1 gives no upper</li>
+</ul>
+<p>  bound and only &quot;from HKD 150&quot; for tests.</p>
+<ul>
+<li>Whether part-time students have any insurance coverage (MOCK 2 names only full-time</li>
+</ul>
+<p>  local and non-local students).</p>
+<ul>
+<li>The actual claims procedure, required documents, and approved providers within the</li>
+</ul>
+<p>  90-day window.</p>
+<ul>
+<li>The effective date of these figures and whether MOCK 1&#x27;s 2026-27 list has since been</li>
+</ul>
+<p>  superseded.</p>
+<ul>
+<li>The real-world accuracy of ANY of these mock values - i.e. whether the actual campus</li>
+</ul>
+<p>  clinic charges match these placeholders at all.</p>
+<h3>4. Other observations</h3>
+<ul>
+<li>The briefing&#x27;s own disclaimer (that this is a MOCK and the figures are not published</li>
+</ul>
+<p>  fees) is present and correct, satisfying the requester&#x27;s instruction.</p>
+<ul>
+<li>MOCK 1&#x27;s lab-test wording is &quot;from HKD 150&quot;; the briefing quotes it with the qualifier,</li>
+</ul>
+<p>  which is faithful. Any summary that drops &quot;from&quot; would overstate certainty.</p>
+<ul>
+<li>MOCK 3 is the only internally inconsistent source; MOCK 1, 2 and 4 do not contradict</li>
+</ul>
+<p>  each other on the supplied text.</p>
+<h3>5. Verdict</h3>
+<p><strong>PASS with one required caveat.</strong> Every figure and claim in briefing.md that is sourced</p>
+<p>from MOCK 1-4 is supported by those materials and accurately transcribed; no unsupported</p>
+<p>or invented numbers were found. The materials are confirmed to be MOCK throughout, and</p>
+<p>the briefing never presents the mock values as published fees. The single contradiction</p>
+<p>(MOCK 3&#x27;s 2023 &quot;free&quot; claim vs MOCK 1&#x27;s consultation fee) is present in the sources and is</p>
+<p>correctly flagged rather than suppressed. Remaining items (dental/physiotherapy fees,</p>
+<p>consultation-fee reimbursement, part-time coverage, cost ceilings) are correctly listed as</p>
+<p>unverifiable. Recommendation: keep the MOCK disclaimer and the contradiction note; a real</p>
+<p>briefing must be re-checked against the official Health Service pages before publication.</p></section>
+  <section><h2>Final summary</h2><div class="role">chief_editor · handed back to the requester</div><h2>Campus Clinic Cost Briefing — Final Summary</h2>
+<blockquote><strong>All figures below come from MOCK materials only.</strong> They are illustrative and are <strong>NOT</strong> published or final fees. Do not treat them as official Health Service charges.</blockquote>
+<h3>Brief summary</h3>
+<p>This briefing prepares new students for a visit to the on-campus health service, using only the four supplied mock sources (a 2026-27 fee list, a student insurance summary, a 2023 FAQ page, and a notice on dental/physiotherapy fees).</p>
+<ul>
+<li><strong>Who appears to be covered:</strong> Full-time local and non-local students are described as automatically enrolled in the student medical insurance plan. Exchange students are described as not enrolled and must hold their own insurance. Part-time students&#x27; insurance position is not stated.</li>
+<li><strong>What a visit may cost:</strong> A doctor consultation is listed at HKD 60 for full-time students and HKD 250 for part-time students. Basic medicines for up to three days are included in the consultation fee. Other medicines and laboratory tests are charged at cost (tests &quot;from HKD 150&quot;).</li>
+<li><strong>Insurance at a glance:</strong> The mock plan reimburses 80% of charges for other medicines and laboratory tests, up to HKD 2,000 per academic year, with claims within 90 days.</li>
+<li><strong>Contradiction to note:</strong> The mock 2023 FAQ claims visiting is &quot;free for students&quot;; this conflicts with the mock fee list that charges a consultation fee. The &quot;free&quot; claim should be treated as unreliable/outdated.</li>
+<li><strong>Still unknown to a new student:</strong> dental and physiotherapy fees (&quot;will be announced shortly&quot;), the true cost of &quot;at cost&quot; items, whether the consultation fee is reimbursable, part-time cover, and the exact claims procedure.</li>
+</ul>
+<h3>Handoff file list</h3>
+<table><thead><tr><th>File</th><th>Role</th><th>Purpose</th></tr></thead><tbody><tr><td><code>briefing.md</code></td><td>coder (reporter)</td><td>400-500 word briefing plus fee table; coverage and unknowns</td></tr><tr><td><code>social_post.md</code></td><td>researcher (editor)</td><td>80-120 word social post on what to check before a visit</td></tr><tr><td><code>factcheck.md</code></td><td>reviewer (fact_checker)</td><td>Figure-by-figure check against MOCK 1-4, contradictions, verdict</td></tr><tr><td><code>final.md</code></td><td>coordinator (chief_editor)</td><td>This summary, handoff list, and verification note</td></tr></tbody></table>
+<p>Handoff paths (host-mapped, one per original file):</p>
+<ul>
+<li>briefing.md -&gt; handoff_413500bc11d349f9a6b8647d5c2d0d67.md</li>
+<li>social_post.md -&gt; handoff_3443f75696534e19b562b5738573b436.md</li>
+<li>factcheck.md -&gt; handoff_4c9fcfc31c4546ce8cf42a55c9872179.md</li>
+</ul>
+<h3>What a reader should still verify</h3>
+<p>Before relying on any figure, a reader should confirm the actual, current official Health Service fee list and insurance terms, since these materials are <strong>MOCK</strong> and the dental/physiotherapy fees remain unannounced.</p></section>
+</main>
+<footer>Source: real live HKGAI run on 25 Nov 2026 (job bd3395d1…), plain-text artifacts only. All fee figures come from the task's mock materials and are not published charges. Smoke checks confirm two files exist and contain the literal string "MOCK" — they do not grade the writing.</footer>
+</body></html>

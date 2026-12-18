@@ -1,5 +1,8 @@
+import io
 import json
 import socket
+from pathlib import Path
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -118,17 +121,34 @@ def test_trained_memory_is_identical_seed_for_each_eval(tmp_path):
     lambda d: d["tasks"][0]["checks"][0].update(contains=""),
     lambda d: d["tasks"][0]["checks"][0].update(contains=["x"]),
     lambda d: d["tasks"][0]["checks"][0].update(path="../result.md"),
-    lambda d: d["tasks"][0]["checks"][0].update(path="/tmp/result.md"),
+    lambda d: d["tasks"][0]["checks"][0].update(path="/tmp/result.md"),  # robustness-purpose: R8 rejected-input manifest-absolute-path-rejected
     lambda d: d["tasks"][0]["checks"][0].update(path="result.py"),
     lambda d: d["tasks"][0]["checks"][0].update(path="secret.md"),
 ])
-def test_manifest_rejects_invalid_or_overlapping_tasks(tmp_path, mutation):
+def test_manifest_rejects_invalid_or_overlapping_tasks(tmp_path, mutation, monkeypatch):
     path = manifest(tmp_path)
     data = json.loads(path.read_text())
     mutation(data)
     path.write_text(json.dumps(data))
-    with pytest.raises(ValueError):
-        pe.load_manifest(path)
+    original_open = io.open
+    reads = []
+
+    def manifest_only(file, mode="r", *args, **kwargs):
+        assert file == path and mode == "r", "unexpected manifest target access"
+        reads.append(file)
+        return original_open(file, mode, *args, **kwargs)
+
+    access = Mock(side_effect=AssertionError("unexpected filesystem access"))
+    with monkeypatch.context() as patch:
+        patch.setattr(io, "open", manifest_only)
+        patch.setattr("builtins.open", access)
+        patch.setattr("os.open", access)
+        patch.setattr(Path, "stat", access)
+        patch.setattr(Path, "lstat", access)
+        with pytest.raises(ValueError):
+            pe.load_manifest(path)
+    assert reads == [path]
+    access.assert_not_called()
 
 
 def test_manifest_rejects_duplicate_json_fields(tmp_path):

@@ -1,5 +1,386 @@
 # Execution Plan — end to end
 
+## 2026-12-07 19:08 Docker门禁复核与只读回归
+
+- 阅读 HANDBOOK、计划、自动化近期历史与当日日志；任务列表无待办。基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，工作树有多项既有改动；未发现对仓库文件仍打开的句柄。长驻 WorkBuddy 会话在临时 host-cli 目录，子进程为 MCP 服务，不是该工作树上的开发写入证据。保留所有原有改动，不作代码/测试写入。
+- Docker 检查失败：客户端无法连接 `~/.docker/run/docker.sock`，daemon 当前不可用。没有执行 Docker/隔离测试，也没有安装软件、拉取镜像、宿主回退、凭据操作或 live/付费实验。
+- 使用已有隔离测试环境运行 `tests/test_ui_report.py`：**539 passed / 0 skipped（0.88s）**。两个基础 Python 解释器均无 pytest，未安装依赖；改用预置测试环境后成功。
+- `ruff check mas bench scripts tests --select E4,E7,E9,F,I`、两个 UI JavaScript `node --check`、`git diff --check` 均退出 0。`python3 scripts/robustness_check.py --code-only --strict` 退出 1：六条既有 R8 MEDIUM，输出明确 hygiene NOT RUN，不能称完整安全门禁通过。
+- 检查 HEAD 与 diff 确认本轮没有产品代码、正式测试或执行/审批 HTTP 能力改动；同步 README、HANDBOOK、architecture、decisions 与本计划的真实状态。没有提交或发布。
+- 下一步：daemon 可用且批准镜像、执行审批和安全门禁齐备后，再运行已审查 Docker 隔离验收；否则继续只做不依赖该门禁的独立、安全小增量。真实实验依次按单 Agent 基线→隔离审批→多 Agent 对照→记忆消融推进，无额外模型额度许可不发起付费 live。
+
+## 2026-12-07 18:08 矛盾报告浏览器失败关闭复验
+
+- 以已有合成输入经 `scripts/export_ui_report.py` 投影，在临时静态目录提供 `ui/index.html`；未读取真实 runs、环境配置或凭据，未启动工作台后端。投影仍只包含白名单字段，输入中的合成标记未进入报告。
+- 使用真实 Chromium 复验 5 个场景：有效快照、`summary.total` 改错、`summary.passed` 改错、任务 `passed` 改错、恢复有效快照。三种矛盾均显示“未能导入报告 · 当前无可展示数据”，不显示任务/汇总/门禁数据；恢复后重新显示 1 项任务和四项门禁。共 59 组断言通过。
+- 资源记录仅有同源页面、CSS、JS、`report.json`（浏览器自动请求 favicon 的 404 除外），没有 `/api/...` 请求；浏览器和静态服务均已关闭。证据：[ui-summary-20261207-1808.json](../.workbuddy/outputs/ui-summary-20261207-1808.json)。
+- `tests/test_ui_report.py` **539 passed / 0 skipped（1.15s）**；Ruff `E4,E7,E9,F,I`、`node --check ui/app.js`、`node --check ui/app/app.js`、`git diff --check` 均退出 0。
+- `scripts/robustness_check.py --code-only --strict` 仍以 6 条既有 R8 MEDIUM 退出 1；输出明确 hygiene 未运行，因此不是整体安全门禁通过。未运行后端、Docker/live、模型或付费实验，没有操作凭据、安装软件、拉取镜像、提交、推送、合并、部署或删除文件。
+- 本轮没有修改产品代码或正式测试；仅同步 README、HANDBOOK、architecture、decisions 与本计划。基点仍为 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，进入时用户改动保留。下一步仍等待真实后端联调、Docker 隔离审批、模型额度/实验授权及人工视觉审阅等独立门禁，不把本轮静态证据外推为真实执行通过。
+
+## 2026-12-07 17:08 报告摘要一致性校验
+
+- 在旧只读页 `ui/app.js` 的 `validateReport()` 中，先校验每条任务的字段，再核对 `summary.total === tasks.length` 及 `summary.passed` 等于通过任务数；矛盾的静态快照不进入渲染。导出器既有的汇总校验保持不变。
+- `tests/test_ui_report.py` 新增三项合成报告变异（总数、通过数、任务判定）。修复前定向运行 3 failed / 536 deselected；修复后专项 **539 passed / 0 skipped（1.00s）**。
+- 指定 Ruff `E4,E7,E9,F,I`、`node --check ui/app.js`、`node --check ui/app/app.js`、`git diff --check` 均退出 0。57 份 Python 源码的 code-only strict 有六条原有 R8 MEDIUM，退出 1；hygiene 未运行，不能认定整体安全门禁通过。
+- 基点仍为 `4641ce3`，保留已有未提交改动。本轮未做浏览器重测、真实后端、Docker/live、凭据、安装、镜像、提交或发布。下一步可用合成矛盾报告补浏览器失败关闭验收；真实执行仍依隔离、额度和凭据门禁。
+
+## 2026-12-07 只读报告 UI 与导出器浏览器验收
+
+本轮仅服务由 `scripts/export_ui_report.py` 从合成输入投影出的 `report.json`，通过独立静态目录打开 `ui/index.html`；未连接运行器、真实运行记录或工作台 API。产物位于 `.workbuddy/outputs/ui-browser-20261207-1508-followup/`。合成输入含额外字段和转录标记，检查确认均未进入白名单投影。
+
+- 浏览器成功显示概览、任务明细、单任务详情和门禁状态；键盘方向键可切换标签。网络仅见同源文档、CSS、JS、`report.json`，另有浏览器自动请求 favicon 得到404；未见 `/api/...` 请求。
+- 缺少 `report.json` 时呈现 HTTP 404 和“无可展示数据”，不回退模拟值；自动 axe 扫描在设计说明标签页为 40 passes、0 violations、0 incomplete，不代表完整人工视觉/无障碍审查。
+- `tests/test_ui_report.py` **536 passed（0.90s）**；指定 Ruff、两份 UI JS 语法检查、`git diff --check` 通过。曾用不含 pytest 的托管基础解释器调用测试而无法启动，改用仓库测试环境后通过，未安装依赖。
+- `scripts/robustness_check.py --code-only --strict` 仍以 6 条既有 R8 MEDIUM 退出 1；hygiene 未运行，整体安全门禁不通过。没有 Docker/daemon/live/模型、凭据、安装、镜像、提交或发布操作。
+- 本轮基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`；保留进入时的用户改动。仅本轮证据和五份状态文档有新增/更新；静态服务与浏览器均已关闭。浏览器证据、脱敏的合成输入与投影报告见 [验收说明](../.workbuddy/outputs/ui-browser-20261207-1508-followup/overview.md)、[输入样例](../.workbuddy/outputs/ui-browser-20261207-1508-followup/synthetic-input.json)、[投影报告](../.workbuddy/outputs/ui-browser-20261207-1508-followup/site/report.json)。
+- 下一步：如需继续真实后端/Docker 或付费 live 验收，仍须等待各自批准和门禁；视觉方面可另行做人工审阅。本轮已完成只读快照链路验收，不据此声称后端联合验收或实验通过。
+
+## 2026-12-04 脱敏canary用途登记收尾
+
+逐项审阅 `WorkspaceTools.dispatch`、`_error`、`_backend_result` 与 `test_backend_errors_do_not_leak`，登记两处 redaction-canary：第224行 `backend-exception-redacted` 为三个注入hook抛出的异常文本，第234行 `backend-stderr-redacted` 为注入Python hook返回的stderr。两处均不作为文件访问目标；断言分别验证固定BACKEND_ERROR及完整BACKEND_FAILED结果。stdout仍保留宿主hook数据，本轮不宣称stdout脱敏或真实后端隔离。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + 37 tracked修改、4 untracked，既有改动保留；两个仓库cwd Node同属WorkBuddy Electron，目标未见打开句柄。93文件前置及验收期间采样稳定，不等于独占锁。
+- 六处用途登记全部完成，原六条R8 MEDIUM、阈值与解析器保持。新增6项参数化绑定失效实例；改进现有断言，精确检查单行内容只使对应声明过期、移动整文件使同文件全部过期、改函数名使同函数全部过期，而不相关声明继续有效。接受结果按file/line比较，遵守解析器排序契约。
+- 本轮选择 `tests/test_robustness.py tests/test_ui_report.py`，另选四个已登记拒绝测试与 `tests/test_platform_tools.py::test_backend_errors_do_not_leak`：**817 passed / 0 skipped（1.35s）**。较上轮增加7项，其中6项为新增绑定实例，1项为扩大测试选择；首次运行通过，不声称先红后绿。
+- 仓库Ruff E4/E7/E9/F/I、旧只读UI `node --check ui/app.js`、diff通过。57源码code-only普通退出0、strict退出1；六条R8全部附用途说明但仍阻断strict，完整hygiene未运行，整体安全门禁未通过。
+- 运行时、UI、导出算法与HTTP能力未改；本轮没有浏览器、daemon/镜像检查、Docker或live验收，不报告当前daemon可用性。既有浏览器结果不计入当前验收；视觉/完整无障碍、可信来源unbound、批准镜像与隔离审批、额度及凭据轮换确认仍待满足。
+- 下一步：R8登记切片收尾，不重复扩充同类样本；具备可视审阅条件后优先只读UI联合验收。真实单Agent→隔离审批→多Agent→记忆消融按门禁推进；无新增条件及独立安全事项时停止。未安装、拉镜像、操作凭据、提交、推送、合并、部署或删除用户文件。
+
+交付 `.workbuddy/outputs/overview-20261204-r8-canary.md`、`r8-canary-20261204.patch`、`r8-canary-20261204-checks.json`、`r8-canary-20261204-closeout.json`。以下为历史时点。
+
+## 2026-12-03 MarkdownTools路径拒绝用途登记
+
+逐项核对 `MarkdownTools.dispatch` → `_md_name` → `_safe_name` 与父类调用守卫，登记 `markdown-absolute-path-rejected`，绑定 `tests/test_triage_eval.py:247`、`test_markdown_tools_reject_unsafe_paths` 和整行SHA-256。读写绝对路径在字符串校验阶段拒绝，早于Path后缀判断和父类dispatch；工具名不允许时返回TOOL_NOT_ALLOWED。现有9项参数化测试检查固定错误和父类未调用；fs_list单独委派并拒绝遍历。这是离线拒绝契约，不是系统调用级隔离。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，既有37 tracked修改和4 untracked保留。目标未见打开句柄；93文件前置与验收期间采样稳定，不能视作排他锁。
+- 累计四项用途登记，六条R8 MEDIUM保留，剩两个脱敏canary待逐项审阅。实际源码绑定检查覆盖四项且保护未登记告警；内容/行号/函数变更失效矩阵新增3实例，不自动刷新已有hash。
+- 首轮809 passed / 1 failed：原内容变异在顶层装饰器前添加缩进，触发INVALID而非STALE。改为注释前增加空白，并用ast.parse确保语法有效；未修改生产解析器或放宽断言。
+- 最终离线选择 `tests/test_robustness.py tests/test_ui_report.py` 及四个已登记拒绝测试：**810 passed / 0 skipped（1.16s）**。比前轮多12项，其中9项来自扩大选择、3项是新增绑定回归。
+- 仓库Ruff E4/E7/E9/F/I、旧UI `node --check ui/app.js`、diff通过。57源码code-only普通退出0、strict退出1；完整hygiene未运行，整体安全门禁未通过。
+- 运行时、UI、HTTP及导出算法未改；未重跑浏览器、探测daemon或检查镜像，不能报告当前Docker可用性。视觉/完整无障碍、可信来源unbound、批准镜像/隔离审批、额度与凭据轮换确认仍待满足。
+- 下一步独立审阅两个脱敏canary；视觉条件恢复后优先只读UI。真实单Agent→隔离审批→多Agent→记忆消融按门禁推进。未安装、拉镜像、操作凭据、运行Docker/live、提交、推送、合并、部署或删除用户文件。
+
+交付 `.workbuddy/outputs/overview-20261203-r8-markdown.md`、`r8-markdown-20261203.patch`、首轮 `r8-markdown-20261203-checks.json`、最终 `r8-markdown-20261203-checks-final.json` 与 `r8-markdown-20261203-closeout.json`。下方为历史时点。
+
+## 2026-12-03 Workspace路径拒绝用途登记
+
+独立审阅 `WorkspaceTools.dispatch` → `_WorkspaceFiles.validate` → `_safe_name` 与现有访问守卫，登记 `workspace-absolute-path-rejected`，绑定 `tests/test_platform_tools.py:58`、装饰器所属 `test_paths_rejected_before_backend` 和整行SHA-256。同一行三个绝对路径均作为拒绝输入：读/写/删除由名字校验拒绝；python_run对txt样本先以扩展名拒绝，对两个py样本由名字校验拒绝。守卫在合成workspace初始化后启用，断言固定INVALID_PATH及无_path、os.open或执行后端调用，不构成系统调用级隔离。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，37 tracked修改与4 untracked均保留。两个Node同属WorkBuddy Electron，目标未见打开句柄；93文件前置及验收期间采样稳定，非排他锁。
+- 累计三项用途登记，原六条R8 MEDIUM保留，另三处待审阅。实际源码绑定检查改为按位置匹配，并断言同文件两个未登记canary保留原告警且没有用途注记；参数化失效矩阵新增3实例，覆盖本登记内容、行号、函数变化。
+- 本轮 `tests/test_robustness.py tests/test_ui_report.py tests/test_git_publish.py::test_remote_allowlist tests/test_platform_eval.py::test_manifest_rejects_invalid_or_overlapping_tasks tests/test_platform_tools.py::test_paths_rejected_before_backend`：**798 passed / 0 skipped（1.16s）**。比前轮增加103项，其中100项来自扩大测试选择，3项是新增回归；不声称先红后绿。
+- 仓库Ruff E4/E7/E9/F/I、旧UI `node --check ui/app.js`、diff通过。57源码code-only普通退出0、strict退出1；完整hygiene未运行，整体安全门禁未通过。合成后端仅用于拒绝契约，不是Docker或模型验收。
+- 运行时、UI、HTTP与导出算法未改。浏览器未重跑，无新增视觉审阅条件证据；daemon及镜像未检查，不报告当前Docker可用性。可信来源仍unbound，视觉/完整无障碍、批准镜像与隔离审批、额度及凭据轮换确认仍待满足。
+- 下一步逐项审阅余三处（两个脱敏canary、一个MarkdownTools拒绝样本），不自动刷新hash或豁免。视觉条件恢复后优先只读UI；真实单Agent→隔离审批→多Agent→记忆消融按各自门禁推进。未安装、拉镜像、操作凭据、运行Docker/live、提交、推送、合并、部署或删除用户文件。
+
+交付 `.workbuddy/outputs/overview-20261203-r8-workspace.md`、`r8-workspace-20261203.patch`、`r8-workspace-20261203-checks.json` 和 `r8-workspace-20261203-closeout.json`。以下条目保留历史时点。
+
+## 2026-12-03 Manifest拒绝样本用途登记
+
+本轮仅登记 `manifest-absolute-path-rejected`：`tests/test_platform_eval.py:124` 的装饰器负例绑定 `test_manifest_rejects_invalid_or_overlapping_tasks` 和整行SHA-256。审阅 `load_manifest` → `_md_name` → `_safe_name`：先读取指定清单，再以字符串规则拒绝含斜杠的名字；短路发生在Path后缀判断之前，不将样本用作文件访问目标。现有15实例仅允许一次指定manifest的io.open，并守卫builtins.open、os.open、Path.stat/lstat；这不是系统调用级隔离。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + 37 tracked修改、4 untracked，既有改动保留。工作区两个Node属于WorkBuddy Electron，未观察目标文件打开句柄；93文件前置及验收期间采样稳定，不保证排他占用。
+- 登记表现有两项，原六条R8 MEDIUM全保留，余四处未登记。真实源码绑定检查扩展到两项，内容/行号/函数变更失效新增3实例；生产运行时、UI、HTTP和导出算法未改。
+- 实测 `tests/test_robustness.py tests/test_ui_report.py tests/test_git_publish.py::test_remote_allowlist tests/test_platform_eval.py::test_manifest_rejects_invalid_or_overlapping_tasks`：**695 passed / 0 skipped（1.12s）**。比前轮多18项，其中15项是扩大选择范围，3项是新增回归；无先红后绿声明。
+- 仓库Ruff E4/E7/E9/F/I、旧UI `node --check ui/app.js` 和diff通过。57源码code-only普通退出0、strict退出1，六项R8中两项附用途注记；完整hygiene未运行，整体安全门禁未通过。
+- 本轮未复验浏览器、探测daemon或检查镜像，不能报告当前Docker可用性；视觉、可信来源unbound、批准镜像/隔离审批、额度及凭据轮换门禁保持。未执行Docker/live、凭据操作、安装、拉镜像、提交、推送、合并、部署或删除用户文件。
+- 下一步逐项审阅余下四处负例，不自动刷新hash、不增加豁免；视觉条件恢复后优先只读UI。真实单Agent→隔离审批→多Agent→记忆消融继续按各自门禁推进。
+
+交付 `.workbuddy/outputs/overview-20261203-r8-manifest.md`、`r8-manifest-20261203.patch`、`r8-manifest-20261203-checks.json`、`r8-manifest-20261203-closeout.json`。下方为历史时点。
+
+## 2026-12-03 Git remote 首项用途登记
+
+完成最小实际登记：审阅 `ApprovedGitPublisher.__init__` 与 `test_remote_allowlist`，确认非法remote在文件访问/凭据校验之前拒绝；测试断言固定异常、无os.open/审批/Git调用且导出目录不存在。第78行新增 `git-remote-local-rejected` 声明及精确审阅绑定；原R8 MEDIUM保持，其余五处待审阅。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`；进入时37 tracked修改、4 untracked，保留既有改动。两个工作区会话存在；目标指纹两次一致、未见目标打开句柄，未发现正在写入证据，采样不等于排他锁。
+- 首次673 passed、1 failed：旧测试要求登记表为空。改为真实源码绑定及原告警保留检查，新增内容、行号、函数名变化的三项失效回归；最终 `tests/test_robustness.py tests/test_ui_report.py tests/test_git_publish.py::test_remote_allowlist` **677 passed / 0 skipped（1.15s）**。
+- `ruff check mas bench scripts tests --select E4,E7,E9,F,I`、`node --check ui/app.js`、`git diff --check`通过。57源码code-only普通退出0、strict退出1，均六条R8，只有一条带用途注记。完整hygiene未运行，离线替身测试不作为真实Git或隔离验收。
+- 本轮未重跑浏览器或探测Docker，没有新视觉条件证据；未发起live、凭据或发布操作。只读UI/导出运行时代码未变，可信来源仍未验收。同步五主文档及robustness说明。
+- 交付 `.workbuddy/outputs/overview-20261203-r8-remote.md`、`r8-remote-20261203.patch`、`r8-remote-20261203-checks.json`。
+- 下一步逐项审阅余下五处拒绝/脱敏负例，登记不能消除原R8或刷新失效hash；视觉条件恢复后优先旧只读UI。真实单Agent→隔离审批→多Agent→记忆消融继续等待各自门禁。
+
+以下为空表/CLI接入等历史时点记录。
+
+## 2026-12-03 R8声明CLI接入
+
+完成一个独立增量：在 `scan_code` 复用原始源码读取做全集用途审计；无效声明新增固定原因码的HIGH发现，普通和strict均失败。合法声明仅给原R8附 `[purpose=…; id=…]`，保留四元组接口、严重度及其他规则。`R8_PURPOSE_REVIEWS` 为空，未登记或自动批准六处样本；声明失败提示不再建议通过noqa处理。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`；进入时37 tracked修改、4 untracked，全部保留。两次前置93文件采样一致，相关工作目录进程无目标文件打开句柄；验收期间指纹稳定，采样不是排他锁。
+- 新增17项CLI/扫描回归，修复前17失败；覆盖普通/strict、有效注记、五类固定拒绝原因、noqa冲突、默认hygiene合并、单次读取与其他规则保留。默认完整分支仅使用合成hygiene替身，不算真实完整扫描。
+- 最终 `tests/test_robustness.py tests/test_ui_report.py` **659 passed / 0 skipped（0.98s）**；仓库Ruff E4/E7/E9/F/I、`node --check ui/app.js`及`git diff --check`通过。中间新增测试文本触发R3，改为拼接合成样本后复验通过；无新增豁免，原失败证据保留。
+- 当前57源码只有六条既有R8 MEDIUM，code-only普通退出0、strict退出1；完整hygiene未运行，整体安全门禁未通过。没有将历史浏览器结果计作本轮验收。
+- 运行时、前端、导出器与HTTP能力未改；本轮未运行浏览器、Docker daemon/镜像检查、Docker/live或凭据操作；未安装、拉镜像、提交、推送、合并、部署或删除用户文件。来源仍unbound，视觉/完整无障碍、批准镜像/执行审批、轮换及额度门禁保持。
+- 下一步：在独立审阅实际测试与断言后逐项登记六处用途；不自动刷新哈希、不消除原R8。视觉条件恢复后优先旧只读UI。真实单Agent→隔离审批→多Agent→记忆消融继续按门禁推进。
+
+交付：[本轮说明](../.workbuddy/outputs/overview-20261203-r8-cli.md)、[独立补丁](../.workbuddy/outputs/r8-cli-20261203.patch)、[最终验收](../.workbuddy/outputs/r8-cli-20261203-final.json)。下方章节保留历史时点。
+
+## 2026-12-03 R8用途声明纯解析器
+
+完成独立纯解析器 `audit_r8_purposes`，输入源码字符串与审阅记录，输出固定字段的 accepted/rejected；不读目标文件、不执行目标代码、不修改 Findings 或 CLI。新增59项合成测试，涵盖两种用途、函数体/装饰器、词法错误、过期登记、范围、重复、脱敏、原告警和其他规则保留。复核后修正非法声明重复ID遗漏及嵌套装饰器错误归属。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，进入时37 tracked修改、4 untracked，全部视为已有改动。63份源码/文档两次前置采样一致；相关进程未观察到打开的仓库文件，采样不能保证独占。
+- 最终 `tests/test_robustness.py tests/test_ui_report.py`：**642 passed / 0 skipped（0.96s）**；仓库 Ruff E4/E7/E9/F/I、`node --check ui/app.js`、`git diff --check`通过。
+- `--code-only --strict` 实际扫描57份源码，六条既有R8 MEDIUM、退出1。中间测试字符串引入的两条额外命中已改为合成构造；未新增豁免。完整hygiene未运行，整体安全门禁未通过。
+- 本轮未复验浏览器，完整视觉/无障碍仍未完成；没有新增条件支持重跑旧矩阵。Docker daemon及镜像未检查、未运行Docker/live，未操作凭据或发布。可信来源仍unbound。
+- 下一步：独立接入无效声明HIGH检查和生产审阅常量表，先完善CLI合成测试；六处真实登记必须逐项审阅，不能自动刷新哈希或豁免。视觉条件恢复后优先旧只读UI。
+
+交付：[本轮说明](../.workbuddy/outputs/overview-20261203-r8-parser.md)、[独立增量](../.workbuddy/outputs/r8-parser-20261203.patch)、[收尾证据](../.workbuddy/outputs/r8-parser-20261203-evidence.json)。以下章节保留历史时点。
+
+## 2026-12-03 R8用途声明契约设计
+
+完成 [用途声明与拒绝契约](robustness.md#2026-12-03-r8-用途声明与拒绝契约设计完成尚未实现)：语法、规则/物理行绑定、唯一 ID 与审阅登记、过期和重复拒绝、六处候选审阅表、后续合成验收矩阵。合法声明仅作审计注记，原 R8 和阈值保持。**设计完成；解析器、CLI HIGH 检查和登记清单均未实现。** 同步五主文档，没有改生产、正式测试或 UI。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + 进入时36 tracked修改、4 untracked；目标未观察到打开句柄，75文件检查期间指纹一致，未发现并行写入证据。采样不保证独占。
+- 本轮实际 `tests/test_robustness.py tests/test_ui_report.py`：**583 passed / 0 skipped（1.12s）**；仓库 Ruff E4/E7/E9/F/I、旧 UI JS 与 diff 通过。仅使用已有运行时及限定子进程环境。
+- `python scripts/robustness_check.py --code-only --strict`：57源码、六条 R8 MEDIUM、退出1；完整 hygiene 未运行。本轮没有运行普通 code-only，不沿用历史退出码作为本轮结论。
+- 旧390px截图读取仍为空，视觉复核未完成；未重跑浏览器矩阵。Docker daemon和镜像本轮未检查，也未执行Docker/live；来源unbound、隔离审批、额度、凭据轮换及完整无障碍门禁保持。
+- 未安装软件、操作凭据、启动工作台/HTTP、提交、推送、合并、部署或删除用户文件。既有dirty修改保留。
+- 下一切片：工作树稳定时实现独立纯解析器与合成拒绝矩阵，暂不接CLI、不登记或豁免六处样本；视觉条件恢复后优先旧只读UI。真实单Agent→隔离审批→多Agent→记忆消融仍按门禁推进。
+
+本轮证据：`.workbuddy/outputs/r8-contract-20261203-evidence.json`；独立补丁与收尾：`r8-contract-20261203.patch`、`r8-contract-20261203-closeout.json`；汇总：`.workbuddy/outputs/overview-20261203-r8-contract.md`。这些测试验证已有实现，不是新设计的实现验收。
+
+## 2026-11-30 文档同步补齐与独立复验
+
+本轮补齐凌晨收尾遗漏：原始验收 JSON 存在，但原条目引用的汇总报告不存在，其他四份主文档尚未同步。本轮更新 README、HANDBOOK、architecture、decisions 和本计划，修正下方历史完成声明；已有注释豁免修复不算本轮新增。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，进入时36 tracked修改、4 untracked。检查同工作目录进程及75份目标文件句柄，未观察到目标文件打开句柄；验收前后75份指纹一致。采样不代表独占锁，现有用户改动保留。
+- 本轮实际运行 `tests/test_robustness.py` 和 `tests/test_ui_report.py`：**583 passed / 0 skipped（1.10s）**；仓库 Ruff E4/E7/E9/F/I、旧只读 UI `ui/app.js` 语法及 diff 检查通过。使用现有运行时和限定环境，未安装软件。
+- 57份 Python 源码保留6条 R8 MEDIUM，普通 code-only 退出0、strict退出1；完整 hygiene/strict 未运行。这是离线合成与本机文件契约验收，不是浏览器、Docker 或模型验收。
+- 产品代码、正式测试、UI 和 HTTP 能力未改；未执行浏览器、Docker/live、凭据操作、提交、推送、合并、部署或删除。可信来源仍 unbound，视觉/无障碍、批准镜像及执行审批、模型额度与轮换门禁保持。
+- 下一步：视觉条件恢复后优先复核旧只读 UI；否则独立设计规则专属、可审计的用途声明与拒绝契约，保留六项告警。单 Agent→隔离审批→多 Agent→记忆消融继续按门禁推进。
+
+本轮证据：`.workbuddy/outputs/docs-reconcile-20261130-evidence.json`；收尾指纹与独立补丁：`docs-reconcile-20261130-closeout.json`、`docs-reconcile-20261130.patch`；汇总：`.workbuddy/outputs/overview-20261130-docs-reconcile.md`。下方记录按各自历史时点阅读。
+
+### 2026-11-30 注释豁免修复验收收尾
+
+本轮保留进入时已有的 `suppression_lines` 与相关回归：它们的文件修改时间为11月29日，晚于最新工作记录；本轮不将其归为新实现。只同步状态并独立复验，不增加用途豁免。
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；进入时36 tracked修改、4 untracked，原有改动保留。进程检查未发现正在写入的开发任务，验收前后白名单源码/UI/文档指纹一致；这不等于独占锁。
+- 当前契约：仅真实COMMENT token中的既有 `noqa: robustness` 文本可豁免同一行；字符串、bytes、f-string及多行字符串内的标记不能豁免。分词异常或ERRORTOKEN时不给予豁免。真实注释仍是审阅者声明，不是路径用途证明，也不是规则专属声明。
+- 本轮运行 `tests/test_robustness.py` 与 `tests/test_ui_report.py`：**583 passed / 0 skipped（1.10s）**。此为离线合成及本机文件契约测试，不代表浏览器或真实隔离验收；没有为已有修复补称先红后绿。
+- 仓库Ruff E4/E7/E9/F/I、旧UI `ui/app.js` 语法及diff检查通过。57份Python源码保留6条R8 MEDIUM：普通code-only退出0，strict退出1；完整hygiene/strict未运行。
+- 收尾更正：本时点留下验收JSON及本计划条目，五主文档同步和汇总报告未完成；由上方“文档同步补齐与独立复验”轮次补齐。原始证据记录生产代码、正式测试、UI和HTTP能力未改，未运行浏览器、Docker、live或凭据操作。
+- 下一步：设计规则专属、可审计的用途声明与拒绝契约，保留现有六项告警；视觉条件恢复后复核旧UI。可信来源仍unbound，视觉/无障碍、Docker审批、额度及凭据轮换门禁保持。
+
+历史证据：`.workbuddy/outputs/suppression-closeout-20261130-evidence.json`。原计划引用的总结未生成；本轮补齐后的汇总见 `.workbuddy/outputs/overview-20261130-docs-reconcile.md`，不追认为凌晨已交付。以下日期条目仅代表各自历史时点。
+
+## 2026-11-28 23:33 仅源码安全检查入口
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；进入时36项tracked修改及4项untracked保留。核对同目录进程归属与目标文件句柄，未发现明确并行写入者；验收前仅本轮两份源码变化，验收期间指纹稳定。采样不构成独占锁。
+
+- `scripts/robustness_check.py` 新增 `--code-only`，只扫描既有SCAN_DIRS中的Python源码，不调用Git或scan_hygiene。输出明确标注 `hygiene NOT RUN; not a full repository gate`。默认完整扫描路径、R1–R8规则、noqa和严重性阈值保持不变；未将CI切换到局部检查。
+- 新增13项回归：10项跨普通/严格模式及告警级别验证退出码、范围提示与hygiene/Git零调用；2项以合成替身保护默认完整合并语义；1项验证非法选项在扫描前拒绝。修复前整个规则模块10 failed / 25 passed（0.20s），其中新增用例10失败/3通过。
+- 修改后7模块联合离线测试 **1147 passed / 0 skipped（2.36s）**，覆盖旧只读UI/导出、合成bundle一致性与路径拒绝/脱敏。仓库Ruff `E4,E7,E9,F,I`、旧UI JS语法和diff检查通过。
+- 对当前57份Python源码实际运行新CLI：`--code-only`退出0，六条R8为warning；`--code-only --strict`退出1，六条均为blocking。完整hygiene/完整strict未运行，不能称整体门禁通过。默认扫描只用合成替身测试，没有读取真实仓库凭据内容。
+- 本轮优先尝试读取11月26日两张既有合成截图，仍无可视返回，视觉验收继续未完成；未重跑浏览器矩阵。未改产品运行时、UI、导出器或HTTP能力，无daemon探测、Docker/live、凭据操作、安装、拉镜像、提交、推送、合并、部署或用户文件删除。
+
+复现命令：`python scripts/robustness_check.py --code-only --strict`（当前预期退出1）。证据：`.workbuddy/outputs/code-only-20261128-{red,green,closeout}.json`、本轮独立补丁 `code-only-20261128.patch`。下一步保留六项R8，先设计可审计的精确用途声明及拒绝回归；视觉读取条件恢复后复核旧UI。单Agent基线→隔离审批→多Agent对照→记忆消融继续按批准镜像、执行授权、凭据轮换和额度门禁推进。
+
+### 2026-11-28 16:08 R8字面量漏报修复
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留进入时34项tracked修改及3项untracked。工作目录进程归属及目标句柄检查未发现明确写入者；验收前仅本轮扫描器和新增测试变化，验收期间及文档编辑前指纹稳定，采样不是独占锁。
+
+- R8增加AST字面量解码识别，与原逐行正则取并集，捕获转义斜杠、相邻字面量（含跨行）、bytes及f-string静态片段；每规则每行只报告一次。只解析源码，不执行样本、不访问样本路径。
+- 原正则、原有行级noqa语义及tests告警均保留；解析失败时继续原扫描。此为保守字面量检测，不识别变量传播、运行时拼接或实际路径用途，不以测试用途自动免除告警。f-string各静态片段也可能触发保守提示。
+- 新增22项回归，先红 **13 failed / 9 passed（0.04s）**；修改后7模块 **1134 passed / 0 skipped（2.30s）**，涵盖旧只读UI/导出器、合成bundle一致性及路径拒绝/脱敏。
+- 仓库Ruff `E4,E7,E9,F,I`、旧UI JS语法与diff检查通过。57份Python源码仍 **6项R8 MEDIUM**，原负例原样保留；完整hygiene/strict未运行，strict代码阈值仍未满足。
+- 未改运行时/UI/HTTP能力；未运行浏览器、HTTP服务、daemon探测、Docker/live或凭据操作，无安装、拉镜像、提交、推送、合并、部署或用户文件删除。历史浏览器证据不计入本轮结果，来源/视觉及真实执行门禁不变。
+
+证据：`.workbuddy/outputs/r8-literals-20261128-{red,green,closeout}.json`；独立补丁 `r8-literals-20261128.patch`。下一步若要处理六条已审查的R8样本，应先设计可审计的精确用途声明和拒绝回归，不继续扩大字符串形式矩阵或直接豁免tests；旧UI视觉条件恢复后优先复核。真实单Agent基线→隔离审批→多Agent对照→记忆消融仍须分别满足门禁。
+
+### 2026-11-28 路径负例访问守卫
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；进入时34项tracked修改、3项untracked保留。进程复核未发现明确的另一个写入者；编辑前保存指纹，验收前仅两份预期测试变化，验收期间源码指纹稳定。此观察不等于排他锁。
+
+- 加强现有15个manifest非法输入用例：只允许通过io.open读取一次合成manifest；builtins.open、os.open、Path.stat/lstat调用会使测试失败。监测的是这些访问入口，不声称覆盖任意系统调用。
+- 加强现有9个MarkdownTools非法路径用例：fs_read/fs_write返回精确INVALID_PATH，python_run返回TOOL_NOT_ALLOWED，均在WorkspaceTools.dispatch之前拒绝；fs_list的遍历拒绝仍由父类负责。没有新增生产行为或测试豁免。
+- 指定5个测试模块（platform_eval、triage_eval、platform_tools、git_publish、ui_report）本轮 **1018 passed / 0 skipped（2.15s）**。仓库Ruff `E4,E7,E9,F,I`、旧只读UI JS语法及diff检查通过；集合与历史不同，不直接比较数量。
+- 56份Python源码仍 **6项R8 MEDIUM**：Git remote拒绝、manifest拒绝、WorkspaceTools拒绝、MarkdownTools拒绝各1处，backend异常/stderr脱敏canary共2处。源码未访问这些样本路径，相关离线测试通过；规则、原始样本和告警均保留。完整hygiene/strict未运行，strict代码阈值仍未满足。
+- 未运行浏览器、HTTP、Docker/live或凭据操作；未安装、提交、推送、合并、部署或删除用户文件。来源绑定、视觉/完整无障碍、凭据轮换及模型额度门禁保留。
+
+证据位于 `.workbuddy/outputs/path-guards-20261128-evidence.json`，本轮相对进入快照的测试补丁为 `path-guards-20261128.patch`；收尾记录为 `path-guards-20261128-closeout.json`。下一步可独立完善R8的语法上下文判定与规则回归（保留实际绝对路径访问告警，不全局豁免tests），或在具备视觉审阅条件后推进旧只读UI验收。真实执行顺序保持单Agent基线→隔离审批→多Agent对照→记忆消融。
+
+### 2026-11-28 14:33 人工等待显式截止
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留进入时34项tracked修改、3项untracked。检查同目录进程名称、父子关系与句柄，未观察产品文件写入；候选文件两次指纹一致，检查期间全部受测指纹稳定。这不是排他占用保证。
+
+- `HumanInbox.ask` 改用 `while time.monotonic() < deadline`，到限显式返回None；保留锁内截止复查、关闭/超时先于答复、pump前后检查及finally清理。等待锁也可能跨过截止；pump、锁和changed回调仍不可抢占，不保证硬超时或固定迭代次数。
+- 新增4项纯内存回归：重复虚假唤醒直到精确截止、锁获取跨过截止，两类均覆盖已有/没有答复；验证终态后不再pump、过期答复不返回、条目清理和通知配对。属于语义保留回归，未声称修复前测试失败。
+- 本轮指定离线集合 **853 passed / 0 skipped（1.77s）**，覆盖旧只读UI/导出器、合成bundle一致性、人工等待、尾处理、上下文压缩和路径安全负例。集合不同于09:11的994项，不能作覆盖量回退比较。
+- 仓库Ruff `E4,E7,E9,F,I`、旧UI `node --check ui/app.js` 和 `git diff --check` 均通过。56个Python源码剩 **6 MEDIUM（R8×6）**，R7清零；扫描规则未修改。完整hygiene/strict未运行，strict代码阈值仍未满足。
+- 未运行HTTP服务、浏览器、真实Docker或模型实验，未读取凭据、安装软件或发布。浏览器34项流程仍是11月26日历史证据；来源unbound、视觉/完整无障碍、凭据轮换与模型额度门禁保持。
+
+本轮独立补丁与证据：`.workbuddy/outputs/deadline-20261128.patch`、`deadline-20261128-evidence.json`、`deadline-20261128-closeout.json`，复核脚本为`check-deadline-20261128.py`（一次性证据文件拒绝覆盖）。下一步优先核对6条R8的精确负例用途与适用范围，避免全局豁免测试；具备新视觉审阅条件后再推进旧只读UI联合验收。真实执行仍按单Agent基线→隔离审批→多Agent对照→记忆消融门禁推进。
+
+### 2026-11-28 09:11 导入 lint 存量收敛
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留进入时15项tracked修改及3项untracked。工作区进程仅检查名称/cwd和可写句柄，未观察共享写入；92项文件采样稳定，不代表排他独占。
+
+- 修复21个文件的23项问题（21 I001、2 F401）：空行/导入格式、两处stdlib排序、test_group_dispatch导入顺序，删除mas.web未使用的StudyRun/study_goal导入。审查study及test_platform的模块初始化，没有发现需依赖的注册副作用。
+- 先通过stdin生成候选差异，再验证规范化AST：除两项明确删除的导入外，顶层导入集合和其余节点保持一致；写入前核对92项指纹，写入后逐文件比对候选输出。独立补丁只包含本轮21文件变化，不包含进入时既有改动。
+- 当前指定离线集合 **994 passed / 0 skipped（4.17s）**，覆盖旧只读UI/导出、人工等待、尾处理、路径拒绝、合成bundle一致性、平台/群组调度和LLM离线测试；未执行整套测试或真实Docker模块。
+- `ruff check --no-cache --select E4,E7,E9,F,I mas bench scripts tests` 全部通过；旧UI JS语法和git diff --check通过。测试前后92项指纹一致。
+- 56个Python源码的scan_code仍有 **7 MEDIUM（1 R7、6 R8）**，未改扫描规则或增加豁免；完整hygiene/strict未运行，strict代码阈值仍未满足。
+- 未运行浏览器、HTTP服务、Docker/live、凭据操作、安装或发布。历史浏览器证据不改成本轮结果；来源unbound、视觉/无障碍及真实执行门禁保留。
+
+证据：`.workbuddy/outputs/lint-20261128-evidence.json`；本轮补丁：`.workbuddy/outputs/lint-20261128.patch`；验收脚本：`.workbuddy/outputs/check-lint-20261128.py`（一次性写入器，不应直接重复运行）。下一轮审查人工等待循环显式截止表达，保留回调/锁不可抢占的边界；真实Docker和模型实验仍按各自门禁推进。
+
+### 2026-11-28 08:11 人工等待超时入口校验
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留进入时15项tracked修改及3项untracked。目标两次指纹稳定，未观察可写句柄；同cwd Node归属WorkBuddy，旧shell仍存活，采样不能证明独占。
+
+- `HumanInbox.ask` 仅接受内置int/float，拒绝布尔、其他类型、NaN、正负无穷及无法转换为有限float的超大整数；计算后deadline也须有限。在分配ID、发布条目、changed或pump之前返回固定 `INVALID_HUMAN_TIMEOUT`，不回显输入。
+- 保留有限零值/负值立即超时、正值正常答复及关闭/清理语义；有限极大正值仍可使用，不新增业务时长上限。回调、锁和等待仍为协作式，不能抢占阻塞调用；原while循环保留，本轮不为消除R7改写规则。
+- 新增18项纯内存回归，修复前 **11 failed / 7 passed（0.28s）**；修复后指定离线集合 **755 passed / 0 skipped（1.37s）**，包含旧只读UI/导出器536项。受测前后92份源码/文档指纹一致。
+- 仓库Ruff `E4,E7,E9,F,I` 仍 **23项失败（21 I001、2 F401）**；旧UI JS语法与diff通过。56份Python源码仍 **7 MEDIUM（R7×1、R8×6）**。完整strict/hygiene未运行，整体门禁未通过。
+
+证据：`.workbuddy/outputs/inbox-timeout-20261128-red.json`、`inbox-timeout-20261128-green.json`，保留实际命令、退出码、HEAD及前后SHA-256；复验脚本 `check-inbox-timeout-20261128.py`。本轮只修改生产入口、对应测试和五主文档，不变更HTTP/UI能力。未启动HTTP、浏览器、Docker/live或操作凭据；历史浏览器结果不计本轮验收。来源unbound、完整视觉/无障碍、Docker批准镜像与审批、额度及凭据轮换门禁不变。下一轮可独立收敛lint存量，再审查人工等待循环的显式截止表达；不要以告警数量下降代替真实隔离验收。
+
+### 2026-11-28 尾队列显式迭代上界
+
+基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty。进入时14项tracked修改和3项untracked保留；编辑前92份允许范围源码/文档指纹稳定，未观察到明确并行写入，采样不构成独占锁。
+
+- `mas/web.py` 在关闭消息接收的同一锁内捕获队列数量N，尾循环最多N次出队加一次终态检查；受支持入口下N≤64。回调仍在锁外执行，重入pump提前清空时立即保存结果。每条出队前仍检查停止、邮箱关闭及共享预算。
+- 最后一次只做终态检查，空队列或非completed结果直接保存，不因刚耗尽时间预算而覆盖最终结果。若内部回调绕过接收入口持续补队列，到达N次后固定失败为 `JOB_FAILED`，保留未消费数量；不增加第N+1次回调。此界限不抢占阻塞回调，也不限制回调内部的重入工作量。
+- 新增4项纯内存回归：N=1/64时内部补队列不能扩大处理次数；最后一条返回completed/failed并耗尽预算时，准确提交结果一次。既有FIFO、重入、截止、预算、停止及持久化失败回归一起执行。
+- 本轮指定离线集合 **737 passed / 0 skipped（2.75s）**，覆盖尾队列、人工等待/上下文边界、路径拒绝及旧只读UI/导出器；实际节点清单见证据，不能仅因总数与上轮相同便视作同一集合。测试期间92份源码/文档指纹稳定。
+- 仓库Ruff `E4,E7,E9,F,I` 失败23项（21 I001、2 F401）；旧UI JS语法及 `git diff --check` 通过。56份Python源码扫描剩 **7 MEDIUM（R7×1、R8×6）**。未更改扫描规则或豁免；完整strict/hygiene未运行，整体门禁未通过。
+
+证据：`.workbuddy/outputs/tail-bound-20261128-evidence.json` 保存实际命令、退出码、基点和检查前后SHA-256；`tail-bound-20261128-before.json` 保存编辑前指纹。本轮未启动HTTP服务、浏览器、Docker或真实模型；不将离线替身、历史浏览器流程或跳过项作为当前真实验收。来源仍unbound，视觉/完整无障碍未完成；Docker批准镜像/审批、模型额度和凭据轮换确认门禁不变。下一轮优先处理人工等待入口timeout有限值校验，lint存量另行收敛。
+
+### 2026-11-27 18:24 上下文压缩有限迭代
+
+本轮仅修改 `mas/web.py` 的上下文投影内部压缩和 `tests/test_web.py` 的纯内存边界测试，保留进入时全部既有改动。基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；目标文件两次指纹一致且未观察到打开句柄，未发现明确并行写入，采样不构成独占锁。
+
+- 将 `while True` 改为按所有文本长度的 `bit_length` 之和加一次最终检查的有限循环；现有文本上限对应最多143次序列化。文本耗尽后元数据仍超限时抛出固定 `FOLLOWUP_CONTEXT_TOO_LARGE`，不输出历史正文。
+- 新增4项纯内存回归：元数据最终恰为6000或6001字符，交叉空目标/1000个控制字符目标。确认精确边界返回、超限固定错误及耗尽时终止；模拟未来元数据增长，不扩大公开角色校验范围。
+- 当前离线联合回归 **737 passed / 0 skipped（1.15s）**，包含旧只读UI导出器536项及定向201项；未启动HTTP服务、浏览器、Docker或真实模型。测试前后源码指纹一致。
+- 首次运行隔离PATH遗漏已有Node，结果23 failed / 711 passed / 3 skipped；补入现成受管Node目录后重跑同一测试集得到上述通过结果。未安装软件，两次证据均保留。
+- 仓库范围Ruff `E4,E7,E9,F,I` 仍失败23项（21 I001、2 F401）；旧UI JS语法、`git diff --check` 通过。56个Python文件源码扫描为 **8 MEDIUM（R7×2、R8×6）**，无新增豁免或规则改动；完整strict/hygiene未运行，strict门禁未满足。
+
+证据：`.workbuddy/outputs/evidence-context-bound-20261127-1824.json` 和 `evidence-context-bound-20261127-1824-green.json`，含实际命令、退出码、HEAD及受测前后SHA-256。历史浏览器流程不计入本轮验收，来源仍unbound，视觉/无障碍与真实执行门禁不变。下一轮优先收尾尾队列的显式迭代上界，另行处理人工等待入口timeout有限值校验与lint存量；不开放审批/执行HTTP能力。
+
+### 2026-11-27 17:22 R7/R8适用性审查
+
+本轮完成3处循环与6处绝对路径告警审查，生产、UI、正式测试及扫描规则未改。基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；进入时14项tracked修改和3项untracked保留。未观察到项目可写文件句柄，受测前后及文档编辑前指纹一致；这些采样不构成独占锁。
+
+| 告警 | 当前代码依据 | 保留边界与最小后续方案 |
+|---|---|---|
+| R7 `mas/web.py:92` | 生产调用传入有限审批时间与剩余预算的较小值；pump前后检查deadline、关闭和答复，等待最多50ms | 协作式deadline不能抢占阻塞pump/锁/回调；直接调用ask尚无有限timeout校验。后续可在入口拒绝非有限timeout，并用显式截止条件表达循环 |
+| R7 `mas/web.py:383` | 同锁关闭接收后，最多64条已接收消息逐项出队；每次检查预算、关闭和停机 | 依赖受支持message入口和回调返回。后续可按截止队列数量限定迭代，并保留空队列终态提交语义 |
+| R7 `mas/web.py:488` | 目标≤1000字符、最多12份产物各≤2000字符；每次最长文本减半，bit_length势函数初值≤142，最多143次序列化检查 | 四个合法角色、每角色≤17个提交名、文件名≤200字符使空文本骨架小于6000。后续可按势函数限定迭代，元数据过大时固定失败，避免未来扩展破坏终止性 |
+| R8 Git remote / manifest / WorkspaceTools / MarkdownTools四处 | 绝对路径是非法输入，分别在打开仓库、访问检查目标、进入文件后端或父类dispatch前拒绝 | manifest测试会读取自己的合成manifest，但不读取其中的绝对路径；不可将全部tests自动豁免 |
+| R8 backend异常两处 | 合成异常文本与stderr脱敏canary，不是被打开的文件 | 保留泄漏断言和固定错误；未来规则需区分文字用途与实际访问，不能靠改写字符串隐藏告警 |
+
+定向离线测试 **197 passed / 0 skipped（0.16s）**，覆盖inbox、纯内存上下文压缩、收尾队列及路径拒绝/脱敏。夹具无需修复：类级`showcase = False`覆盖`__new__`构造场景。这些测试不是模型、Docker、浏览器或硬超时验收。
+
+扩大至`mas bench scripts tests`的Ruff E4/E7/E9/F/I检查退出1：**23项（21 I001、2 F401）**；F401位于`mas/web.py:45`既有StudyRun/study_goal导入，本轮未顺手整理已有开发内容。旧UI JS语法与diff-check通过。56个Python文件仍 **9 MEDIUM**；仅采集scan_code，完整strict/hygiene未运行，strict代码阈值仍不满足。此前导出器限定lint通过不代表这次扩大范围通过。
+
+证据：`.workbuddy/outputs/r7-r8-before-20261127.json`保存实际命令、结果、HEAD及SHA-256；复验入口为同目录`check-r7-r8-20261127.py`。下一轮优先将上下文压缩改为显式有限迭代并测试元数据超限失败；另行处理入口timeout、尾队列上界及lint存量。保留六处R8原样，不改规则、不加noqa。来源绑定、视觉/无障碍、Docker审批和live额度门禁不变，本轮未重跑导出536项或浏览器34项历史矩阵。
+
+### 2026-11-27 16:08 只读导出验收收敛
+
+本轮只同步五份状态文档，修正README当前状态仍引用516项的过时表述；生产、UI及正式测试未改。基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留进入时14项tracked修改和3项untracked。检查时项目句柄仅为cwd，未观察可写文件句柄；目标指纹及检查前后源码稳定，不构成独占锁。
+
+| 验收项 | 状态与证据 | 保留边界 |
+|---|---|---|
+| 白名单投影、参数拒绝、未知值、文件身份及失败清理契约 | 本轮 `tests/test_ui_report.py` **536 passed / 0 skipped，0.94s** | 本机文件原语和确定性注入，不等于任意竞态或真实内核故障 |
+| 导出器与旧只读UI浏览器链路 | 历史2026-11-26 23:08真实Chromium两视口34项流程通过；本轮核对导出器及UI三文件与该快照逐字节相同 | 未重跑浏览器；文件相同不证明可信来源绑定或环境相同 |
+| 截图视觉复核 | 本轮读取两张既有PNG仍未返回可视内容，未完成 | PNG文件头有效不代表视觉通过；完整无障碍也未验收 |
+| 代码质量 | 本轮限定Ruff E4/E7/E9/F/I、旧UI Node语法、diff-check通过 | 未运行全套测试或完整strict/hygiene |
+| 源码规则 | 本轮56个Python文件仍9 MEDIUM（R7×3/R8×6） | strict代码阈值未满足；扫描exit 0仅代表采集完成 |
+| 真实执行 | 本轮未运行Docker/live或检查daemon | 历史单次审批不继承；daemon、批准镜像、审批、额度及凭据轮换条件须分别满足 |
+
+导出契约按现有范围收尾：固定父目录fd完成创建/替换/清理、按已读输入身份拒绝别名、最多16次排他创建、成功replace后释放临时名称责任。首次路径解析和目录内部写入者仍须可信；unlink失败可能残留投影，close失败不保证fd释放，CLI失败不代表尚未发布。来源仍为unbound；跨平台、断电持久性、包装失败叠加close失败及工作台Store恢复保留独立待办，不阻止记录已完成的有限契约。
+
+证据：`.workbuddy/outputs/evidence-readonly-closeout-20261127-1608.json` 保留实际命令、HEAD、SHA-256和前后稳定性；本轮受测测试文件也与00:08证据相同。浏览器历史入口见下方23:08记录。无安装、镜像拉取、凭据操作、提交、推送、合并、部署或用户文件删除。
+
+下一步：优先针对 `mas/web.py` 的3处R7逐一形成终止性证据和最小修复方案；另行判断6处R8测试负例的规则适用性，不为过门禁直接豁免。视觉条件恢复后审阅现有截图；产品或验收条件未变时，不重复浏览器矩阵，也不继续无边界扩展导出器故障组合。真实单Agent基线→隔离审批→多Agent对照→记忆消融仍按原门禁推进。
+
+### 2026-11-27 00:08 清理失败契约补验
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；保留进入时14项tracked修改和3项untracked。两次目标指纹一致，同cwd旧shell未见可写项目句柄，不构成独占证明。
+- 仅新增20项正式测试并同步五主文档，生产/UI未改。12项unlink失败覆盖TypeError/NotImplementedError/OSError、已有/缺失输出及父目录改名；8项目录close失败覆盖发布前后、已有/缺失输出及报错时fd已关闭/仍打开。
+- 本轮基线516 passed（1.04s），改后 **536 passed / 0 skipped（1.12s）**；限定Ruff E4/E7/E9/F/I、旧UI Node语法、diff通过。两次检查各自源码指纹稳定。56源码仍9 MEDIUM（R7×3/R8×6），strict代码阈值未满足，完整strict/hygiene及全套未运行。
+- unlink失败无路径回退，输入和旧输出保留、原目录临时投影残留、替代目录同名文件不动、父目录fd关闭。目录close报错只调用一次，固定脱敏；已发布输出不回滚，失败退出不能推断未发布。注入未释放fd由测试自身清理，不能宣称生产保证释放。
+- 证据：`.workbuddy/outputs/evidence-cleanup-baseline-20261127-0008.json`、`evidence-cleanup-20261127-0008.json`，含实际命令、HEAD及SHA-256；HEAD仅为dirty基点。本轮是本机文件原语配合确定性故障注入，不替代真实内核故障、跨平台、持久性或执行门禁。
+- 未重复浏览器矩阵，未执行Docker/live、凭据操作、安装、拉镜像或提交发布。下一步收敛只读导出验收清单并优先复核现有截图；来源绑定、完整无障碍、包装失败同时close失败和Store恢复仍待办。真实执行须满足daemon、审批、额度及凭据轮换门禁，历史批准不继承。
+
+### 2026-11-26 23:08 当前目录实现与只读 UI 联合复验
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + 既有dirty；保留14项tracked修改与3项untracked。项目cwd的两个Node属于WorkBuddy Electron，检查窗口目标文件稳定，未发现持续外部写入；不宣称独占。
+- 本轮未改生产、UI或正式测试。复用已审阅的独立浏览器脚本，补复制时哈希核验、所有成功解析请求的方法记录和两视口截图；修正README当前状态中已过时的“dir_fd尚未实现”。五主文档同步本轮结果，历史时点保留。
+- 当前7文件快照：**516 passed / 0 skipped（0.78s）**；限定Ruff E4/E7/E9/F/I、旧UI Node语法通过。真实Chromium在1440×1000与390×844完成**34项检查（4项导出、29项浏览器、1项请求日志）**：canary剔除、重复参数拒绝且保留输出、未知/零值、筛选、键盘详情/返回、只读门禁、错误与伪通过声明失败关闭、恢复及静态白名单。
+- 56个Python源码规则扫描仍9 MEDIUM（R7×3/R8×6）；strict代码阈值未满足，完整strict/hygiene及全套未运行。扫描exit 0只代表完成采集。另8项证据一致性核对通过，明确核对34项计数、实际预期退出码、7文件快照哈希、扫描重合文件、编辑前源码/文档及HEAD稳定，不合并成安全门禁通过。
+- 证据目录 `.workbuddy/outputs/ui-browser-20261126-2308/`：`check.py`、`acceptance.json`（实际命令、HEAD、SHA-256及请求）、`security.json`、`consistency.json`、`closeout.json`及两张PNG。截图已生成，但当前读取未返回可视内容，不作为人工视觉验收。关闭命令/服务关闭调用成功返回，未独立证明进程退出与端口释放。
+- 临时loopback服务只提供合成投影和旧UI白名单资源；`/api/jobs`返回404仅证明该测试服务拒绝路径，未改功能工作台接口。GET日志仅涵盖该服务收到且解析成功的请求，不是全局网络隔离证据。输入为合成数据、来源仍unbound；HEAD不能单独复现dirty快照。
+- 未执行Docker/live、凭据操作、安装、拉镜像、提交/推送/合并/部署或删除用户文件。历史审批不继承，模型额度及凭据轮换门禁不变。下一增量优先补unlink能力缺失与close失败契约；来源绑定、完整视觉/无障碍、跨平台、持久性与Store恢复继续待办，无源码或验收条件变化时不重复本矩阵。
+
+### 2026-11-26 22:28 创建前目录切换与输入别名回归
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，保留既有14项tracked修改与3项untracked。存在项目cwd进程，但基线至编辑前指纹无变化，未观察持续外部写入；指纹采样不构成独占锁。
+- 仅新增 `tests/test_ui_report.py` 的8项实例并同步五主文档。4项在父目录open后/临时open前切换目录，交叉已有/缺失输出，确认原目录写入精确投影、替代目录输出和同名临时文件保留、同一dir_fd用于创建与替换、成功不unlink及两个fd关闭。
+- 另4项在读入投影后建立输出硬链接，交叉输入路径是否换成新文件及旧输出存在/缺失；验证读取时fstat身份被传入并用于拒绝、临时名生成前退出、无replace/unlink、目录fd关闭、CLI固定脱敏及所有合成原内容保留。测试将已有输出改名保留以建立别名，不把测试注入的目录变更归因于导出器。
+- 基线508 passed/0 skipped（0.81s）；改后 **516 passed/0 skipped（0.90s）**。限定Ruff E4/E7/E9/F/I、旧只读UI JS语法、diff-check通过；56个Python源码扫描9 MEDIUM（R7×3/R8×6），strict阈值未满足。全套、完整strict/hygiene及浏览器未运行。
+- 最小环境复用 `check-export-success-20261124-2208.py`；证据 `.workbuddy/outputs/evidence-alias-baseline-20261126-2228.json`、`evidence-alias-20261126-2228.json` 含实际命令、完整HEAD和dirty文件SHA-256，两次stable=true；基线到验收仅测试文件变化。HEAD不能单独代表受测快照。
+- 生产及UI未改，无HTTP接口变更、Docker/live、凭据操作、安装、拉镜像、提交推送合并部署或用户文件删除。本机真实文件原语与确定性交错不证明真实线程竞态、所有异步窗口、跨平台或断电持久性；身份检查后的目录内部条目仍须可信写入者。
+- 下一轮优先导出器与旧只读UI浏览器联合复验；来源绑定、完整视觉/无障碍、unlink能力缺失、close失败及Store恢复仍待办，真实隔离和后续模型实验按原门禁推进。
+
+### 2026-11-26 19:08 输出包装失败资源释放回归
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty；进入时14项tracked修改、3项untracked保留。发现项目cwd开发进程，检查窗口内未观察到持续外部修改；基线及改后验收前后指纹稳定，不构成独占锁。
+- 仅新增 `tests/test_ui_report.py` 的16项实例并同步五份主文档。输出fdopen注入OSError/ValueError/KeyboardInterrupt/SystemExit，交叉覆盖已有/缺失输出和父目录是否改名。输入包装正常执行；确认实际输出fd被注入、禁止replace、仅以原目录fd执行一次unlink、两个fd均关闭为EBADF，原输入与旧输出保留，替代目录的输出及同名临时文件不变。普通异常固定脱敏，中断原样传播且函数边界无输出。生产及UI未改。
+- 本轮基线 **492 passed / 0 skipped（0.80s）**；改后 **508 passed / 0 skipped（0.84s）**。限定Ruff E4/E7/E9/F/I、旧只读UI JS语法、diff-check通过。56个Python源码规则扫描仍9 MEDIUM（R7×3/R8×6），扫描exit 0不等于strict通过；完整strict/hygiene、全套及浏览器未运行。
+- 复用已审查的最小环境检查脚本 `check-export-success-20261124-2208.py`；证据位于 `.workbuddy/outputs/evidence-fdopen-baseline-20261126-1908.json` 和 `evidence-fdopen-20261126-1908.json`，记录命令、HEAD及dirty文件SHA-256，二次运行各自stable=true。仅提交号不能复现受测快照。
+- 本组使用真实本地文件原语配合确定性异常注入，不证明真实信号、所有异步窗口、close/unlink自身失败、跨平台行为或断电持久性。无Docker/live、凭据操作、安装、拉镜像、HTTP接口变更、提交推送合并部署或用户文件删除。
+- 下一轮补创建前父目录切换与输入别名保护，再做旧只读UI和导出器浏览器联合复验；unlink能力缺失、close失败及可信目录内部写入者限制继续保留。真实隔离、单Agent基线、多Agent对照及记忆消融按原门禁推进。
+
+### 2026-11-26 18:08 碰撞上限与能力缺失失败关闭回归
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6` + dirty，进入时14项tracked修改及3项untracked保留。项目cwd进程存在；基线运行前后、编辑前及修改后验收前后指纹稳定，未观察持续外部写入，不构成独占锁。本轮未改生产代码或UI。
+- `tests/test_ui_report.py` 新增14实例，均覆盖输出存在/缺失：2项使用16个真实碰撞文件验证排他创建次数封顶、禁止replace/unlink、碰撞内容和输入不变、目录fd关闭；6项直接调用atomic_write，逐一移除O_DIRECTORY/O_CLOEXEC/O_NOFOLLOW，确认输出打开前抛ReportError；6项在stat/open/replace的dir_fd调用点注入NotImplementedError，确认实际进入注入、CLI固定错误、不走路径回退、无临时残留、目录fd关闭及输入/旧输出保留。缺失flag测试限定输出函数，不声称覆盖全CLI缺失flag行为。
+- 本轮基线478 passed/0 skipped（0.88s）；修改后 **492 passed/0 skipped（0.88s）**。限定Ruff E4/E7/E9/F/I、旧只读UI JS语法、diff-check通过。56个Python文件规则扫描仍9 MEDIUM（R7×3/R8×6）；扫描完成不代表strict通过，完整strict/hygiene、全套和浏览器未运行。
+- 最小环境验证沿用已审查的 `check-export-success-20261124-2208.py`；证据为 `.workbuddy/outputs/evidence-failclosed-baseline-20261126-1808.json` 与 `evidence-failclosed-20261126-1808.json`，包含命令、HEAD、dirty内容SHA-256及stable=true。提交号不能单独复现dirty快照。
+- 无Docker/live、凭据操作、安装、镜像拉取、HTTP接口变更、提交推送合并部署或用户文件删除。合成失败注入不是跨平台真实能力缺失、真实隔离、断电或模型收益证明。
+- 下一增量补创建前父目录切换、输入别名切换与输出fdopen失败，再做旧只读UI浏览器联合复验；unlink能力缺失、close失败及任意异步中断仍未获本组覆盖。目录内部写入者信任、来源绑定、完整视觉/无障碍、Store恢复和真实执行门禁继续保留。
+
+### 2026-11-26 17:08 固定目录替换失败回归
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，进入时14项tracked修改及3项untracked全部保留。导出器已包含dir_fd及输入身份保护，历史“待实现”不再描述当前源码；本轮不认领这些已有实现。项目cwd进程存在但未观察到本轮持续外部写入，指纹稳定不构成独占锁。
+- 修改仅限测试及五份主文档：旧替换失败替身改为明确接收dir_fd参数并断言实际进入一次，避免TypeError被main捕获造成假通过；新增2实例（旧输出存在/缺失），在fsync后切换父目录并制造新目录同名文件，再注入replace失败，验证原目录单次清理、输入与旧输出保留、新目录文件不动、文件和目录fd关闭。
+- 当前基线476 passed/0 skipped（0.75s）；改后478 passed/0 skipped（0.90s）。限定Ruff E4/E7/E9/F/I、旧UI Node语法及diff-check通过。56源码扫描9 MEDIUM（R7×3/R8×6），采集exit 0不表示strict通过，完整strict/hygiene及全套未运行。只读独立复核未发现新增测试阻断问题。
+- 复用 `check-export-success-20261124-2208.py` 的最小环境离线验收；`.workbuddy/outputs/evidence-dirfd-baseline-20261126-1708.json` 与 `evidence-dirfd-cleanup-20261126-1708.json` 记录命令、HEAD、dirty源码前后哈希且stable=true。对应收尾记录为 `closeout-dirfd-20261126-1708.json`；提交号单独不能定位dirty受测版本。
+- 本轮未运行浏览器、HTTP、Docker/live，未操作凭据、安装、拉镜像、提交推送合并部署或删除用户文件。真实隔离和付费实验门禁不因合成测试通过而解锁。
+- 下一增量：补16次碰撞及能力缺失的失败关闭/不回退契约，再补创建前父目录切换、输入别名切换和输出fdopen失败；随后复验导出器与旧只读UI。目录内部条目替换仍须可信写入者，来源绑定、完整视觉/无障碍、Store恢复、多Agent对照及记忆消融仍未解决。
+
+### 2026-11-25 19:24 输入包装中断资源释放回归
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`；进入时14项tracked修改及3项untracked保留。项目cwd存在WorkBuddy及其Node子进程、遗留shell/read进程，未以存在进程直接推断写入；两次目标采样未变，验收前后及文档编辑前92项指纹一致，不构成排他锁。10:39收尾曾观察到外部UI修改，当轮结果只适用于其受测快照，本轮不复用为当前证据。
+- 仅扩展 `tests/test_ui_report.py` 既有fdopen测试：新增KeyboardInterrupt/SystemExit × 输出存在/不存在共4实例；确认同一个异常对象传播、调用边界stdout/stderr为空、实际descriptor为EBADF、输入及旧输出保留。所有8个包装失败实例增加atomic_write不得调用的守卫。生产源码、UI与HTTP接口未改；没有产品修复或red阶段。
+- 本轮 `tests/test_ui_report.py` **476 passed / 0 skipped（1.46s）**；Ruff `E4,E7,E9,F,I`、旧UI `node --check ui/app.js` 与diff-check通过。56个Python文件代码扫描仍 **9 MEDIUM（R7×3/R8×6）**；扫描exit 0仅表示完成，strict代码阈值未满足，完整strict/hygiene与全套未运行。
+- 复用已审查 `check-export-success-20261124-2208.py`，最小环境运行，证据 `.workbuddy/outputs/evidence-interrupt-20261125-1924.json` 记录命令、HEAD和前后指纹；dirty文件哈希才定位受测版本。未运行浏览器、HTTP、Docker/live，未操作凭据、安装、拉镜像、提交、推送、合并、部署或删除用户文件。
+- 本组在包装函数调用点确定性抛出异常，不是真实信号/任意异步窗口或close失败证明；调用边界无输出不保证上层解释器不会显示未处理异常。目录描述符实现、输入别名保护、来源绑定、完整视觉/无障碍、Store恢复及真实执行门禁仍待办。下一增量优先按00:08设计实施dir_fd，并保留可信目录内部写入者前提。
+
+### 2026-11-25 10:39 已有输入描述符修复独立验收
+
+- 基点 `4641ce36d0cd30020547e221116bb3e47fbb8fe6`，进入时9项tracked修改及未跟踪 `mas/study.py` 全部保留。两个已观察项目cwd Node的父进程为WorkBuddy Electron；90项源码/文档指纹在验收前后及文档编辑前一致，未观察持续外部写入，不构成排他锁。
+- 审阅既有 `read_report`：fdopen成功才转移descriptor所有权，失败时关闭原descriptor并重新抛出。已有4项回归检查OSError/ValueError、已有/缺失输出、EBADF、源内容及旧输出保留和固定错误。此次未编写该修复或新增测试，也未重跑历史red阶段。
+- 当前整份 `tests/test_ui_report.py` **472 passed / 0 skipped（1.59s）**；限定Ruff `E4,E7,E9,F,I`、旧只读UI `ui/app.js`语法和diff-check通过。54个Python文件代码规则扫描 **9 MEDIUM（R7×3/R8×6）**，未达到strict代码阈值；完整strict/hygiene、全套、浏览器及真实执行均未验收。扫描退出0表示采集成功，不代表strict通过。
+- 复用已审查 `.workbuddy/outputs/check-export-success-20261124-2208.py`，最小环境运行；本轮证据 `.workbuddy/outputs/evidence-fdopen-20261125-1039.json` 记录命令、结果、完整HEAD与前后指纹。当前dirty源码指纹才定位被测内容，HEAD不能单独代表本轮版本。
+- 本轮仅同步五主文档并产出验收记录。`atomic_write`仍为路径实现，目录切换、临时名称复用和断电持久性限制不变；BaseException资源清理分支并非都已测试。下一轮按00:08设计实现目录描述符及输入别名保护，并更新相应失败/碰撞回归；可信来源、完整视觉/无障碍及Store恢复继续待办。
+- 未启动功能工作台或审批/执行HTTP接口，未读凭据/原始转录、探测daemon、运行Docker/live、安装、拉镜像、提交、推送、合并、部署或删除用户文件；历史单次批准、模型额度和凭据轮换门禁未改变。
+
+### 2026-11-25 00:08 导出目录描述符设计
+
+- 新HEAD `33efc284490b73cf6b766c6e9fffb66703ca1b66`，进入时工作树干净；既有未提交改动已由其他工作纳入新提交，本轮未提交或查询远端。项目cwd的两个Node归属WorkBuddy Electron，未观察持续外部写入；验收87项源码/文档指纹一致，不构成排他锁。
+- 本轮完成architecture顶部设计：固定打开的父目录对象，创建/stat/replace/cleanup使用同一dir_fd；首次祖先解析及目录内写入者仍需可信。稳定符号链接祖先保持兼容，成功定位于固定目录对象而非保证原路径不变。输入fstat身份与固定目录目标比较、有限16次排他创建、失败所有权及无路径回退等均为待实现契约。
+- 新增独立探针文件 `.workbuddy/outputs/test_dirfd_contract_20261125_0008.py`，私有合成目录进行真实本机文件操作：4项父目录切换后的创建/replace/unlink（含同名文件保留），2项O_EXCL普通/符号链接碰撞拒绝，1项目录内部临时名称替换负对照。**7 passed / 0 skipped（0.03s）**；负对照证实dir_fd不能固定临时条目身份，不把原语通过称为生产修复。
+- 既有 `tests/test_ui_report.py` **468 passed / 0 skipped（1.53s）**；限定Ruff `E4,E7,E9,F,I`、旧UI JS语法及diff-check通过。53源码扫描仍 **9 MEDIUM（R7×3/R8×6）**，strict代码阈值未通过，未执行完整strict/hygiene或全套。没有red阶段，生产/正式测试/UI不变。
+- 复现脚本 `check-dirfd-20261125-0008.py` 复用同目录已审查 `check-export-success-20261124-2208.py` 的最小环境、命令执行及指纹函数；新证据路径拒绝覆盖并传播失败/指纹变化。证据 `.workbuddy/outputs/evidence-dirfd-20261125-0008.json`。仅macOS原语探针；Linux、真实并发/恶意写入者、所有错误分支资源释放及持久性均未验收。
+- 同步五主文档，README修正“仍有上轮未提交改动”的过时描述，远端/CI仅保留为历史记录不复验。下一轮实现上述输出加固及输入别名保护，先补确定性回归；可信来源、完整视觉/无障碍、Store恢复继续待办。
+- 未启动浏览器/HTTP、探测daemon、运行Docker/live、读取凭据/敏感转录、安装/拉镜像、提交/推送/合并/部署或删除用户文件；历史Docker单次审批不授权本轮重跑，额外模型额度与凭据轮换门禁未改变。
+
 ### 2026-11-24 23:08 导出目录信任契约
 
 - 基点 `91686ad9f964035a8b2f17bb238b2fe4c6c9833e` + dirty；既有43项tracked修改及5项untracked保留。项目cwd进程为WorkBuddy Electron及其Node子进程；7个编辑目标二次采样稳定，未观察持续外部写入，不构成排他锁。
