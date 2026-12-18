@@ -153,6 +153,7 @@ class MessageBus:
         self._lock = threading.Lock()
         self._events: list[Envelope] = []
         self._ids: set[str] = set()
+        self._by_agent: dict[str, list[Envelope]] = {member: [] for member in member_tuple}
         if self.path.is_file():
             with self.path.open("r", encoding="utf-8") as log:
                 for line_number, line in enumerate(log, 1):
@@ -161,8 +162,15 @@ class MessageBus:
                         self._validate(event)
                     except (TypeError, ValueError):
                         raise ValueError(f"invalid bus log record at line {line_number}") from None
-                    self._events.append(event)
-                    self._ids.add(event.id)
+                    self._index(event)
+
+    def _index(self, event: Envelope) -> None:
+        self._events.append(event)
+        self._ids.add(event.id)
+        self._by_agent[event.sender].append(event)
+        for recipient in event.recipients:
+            if recipient != event.sender:
+                self._by_agent[recipient].append(event)
 
     def _validate(self, event: Envelope) -> None:
         if not isinstance(event, Envelope):
@@ -184,8 +192,7 @@ class MessageBus:
                 log.write(record + "\n")
                 log.flush()
                 os.fsync(log.fileno())
-            self._events.append(event)
-            self._ids.add(event.id)
+            self._index(event)
             return event
 
     def publish(
@@ -216,7 +223,63 @@ class MessageBus:
         if agent_id not in self._member_set:
             raise ValueError("agent is not a member of this bus")
         with self._lock:
-            return tuple(
-                event for event in self._events
-                if event.sender == agent_id or agent_id in event.recipients
-            )
+            return tuple(self._by_agent[agent_id])
+
+    def query(
+        self,
+        agent_id: str,
+        *,
+        kind: MessageKind | str | None = None,
+        task_id: str | None = None,
+        since_id: str | None = None,
+        limit: int | None = None,
+    ) -> tuple[Envelope, ...]:
+        if agent_id not in self._member_set:
+            raise ValueError("agent is not a member of this bus")
+        expected_kind = MessageKind(kind) if kind is not None else None
+        if task_id is not None and (not isinstance(task_id, str) or not task_id.strip()):
+            raise ValueError("task_id must be a nonempty string")
+        if since_id is not None and (not isinstance(since_id, str) or not since_id.strip()):
+            raise ValueError("since_id must be a nonempty string")
+        if limit is not None and not _nonnegative_int(limit):
+            raise ValueError("limit must be a nonnegative integer")
+        with self._lock:
+            events = self._by_agent[agent_id]
+            start = 0
+            if since_id is not None:
+                pos = next((i for i, item in enumerate(events) if item.id == since_id), None)
+                if pos is None:
+                    raise ValueError("since_id not found in agent view")
+                start = pos + 1
+            if limit == 0:
+                return ()
+            matched = []
+            for event in events[start:]:
+                if expected_kind is not None and event.kind is not expected_kind:
+                    continue
+                if task_id is not None and event.task_id != task_id:
+                    continue
+                matched.append(event)
+                if limit is not None and len(matched) >= limit:
+                    break
+            return tuple(matched)
+
+    def summary(self) -> dict[str, Any]:
+        with self._lock:
+            by_kind: dict[str, int] = {}
+            by_sender: dict[str, int] = {}
+            total_tokens = 0
+            total_cost_ms = 0
+            for event in self._events:
+                kind = event.kind.value
+                by_kind[kind] = by_kind.get(kind, 0) + 1
+                by_sender[event.sender] = by_sender.get(event.sender, 0) + 1
+                total_tokens += event.tokens
+                total_cost_ms += event.cost_ms
+            return {
+                "total_messages": len(self._events),
+                "total_tokens": total_tokens,
+                "total_cost_ms": total_cost_ms,
+                "by_kind": by_kind,
+                "by_sender": by_sender,
+            }
