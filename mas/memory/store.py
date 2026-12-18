@@ -18,6 +18,8 @@ MAX_QUERY_LENGTH = 4096
 MAX_FILE_BYTES = 4 * 1024 * 1024
 # Lowercase identifiers avoid agent filename collisions on case-insensitive file systems.
 _AGENT_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}", re.ASCII)
+_ASCII_TERM_RE = re.compile(r"[a-z0-9_]+")
+_CJK_RUN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003134f]+")
 _RECORD_KEYS = {"task_id", "goal", "outcome", "lesson", "verified"}
 
 
@@ -53,8 +55,8 @@ def _unique_object(pairs: list[tuple[str, object]]) -> dict:
 
 
 def _terms(text: str) -> set[str]:
-    terms = set(re.findall(r"[a-z0-9_]+", text.casefold()))
-    for word in re.findall(r"[\u3400-\u4dbf\u4e00-\u9fff\U00020000-\U0003134f]+", text):
+    terms = set(_ASCII_TERM_RE.findall(text.casefold()))
+    for word in _CJK_RUN_RE.findall(text):
         terms.update(word)
         terms.update(word[index:index + 2] for index in range(len(word) - 1))
     return terms
@@ -232,7 +234,11 @@ class MemoryStore:
             raise ValueError(f"limit 必须是 0–{MAX_RECORDS} 的整数")
         with self._root_fd() as directory, self._locked(directory):
             records = self._load(directory)
+        if limit == 0:
+            return []
         query_terms = _terms(query)
+        if not query_terms:
+            return []
         results = []
         for index, entry in enumerate(records):
             if not entry["verified"]:
@@ -246,3 +252,19 @@ class MemoryStore:
                 }))
         results.sort(key=lambda item: (item[0], item[1]), reverse=True)
         return [item[2] for item in results[:limit]]
+
+    def stats(self) -> dict[str, int]:
+        """Return integrity-checked counts of stored records without exposing record contents."""
+        with self._root_fd() as directory, self._locked(directory):
+            records = self._load(directory)
+        verified = sum(1 for entry in records if entry["verified"])
+        success = sum(1 for entry in records if entry["outcome"] == "success")
+        total = len(records)
+        return {
+            "total": total,
+            "verified": verified,
+            "unverified": total - verified,
+            "success": success,
+            "failure": total - success,
+            "capacity": MAX_RECORDS,
+        }
